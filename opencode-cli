@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Runs opencode on the local Qwen4 model: starts llama-server if it is not already up, and stops it
+# again when the last opencode-cli session exits. A server that was already running is left alone.
+# ONE slot (-np 1): parallel requests would split the context and fail with "Context size has
+# been exceeded". --cache-ram keeps alternating prompts (main chat, compaction, titles) in RAM.
+# Thinking effort stays at the model default, "high": at "xhigh" it often thinks past the reply
+# cap and never answers (7 of 18 benchmark coding runs, 32K cap).
+# Settings come from the config file install-llm.sh writes for this GPU.
+
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/local-llm/config
+DIR=""; QUANT=""; CTX=""; NCMOE=""; CACHE=""; PORT=8080; EFFORT=high; HOST=127.0.0.1
+if [ -f "$CONF" ]; then   # plain KEY=value lines; read, never executed
+  while IFS='=' read -r k v; do
+    case "$k" in DIR|QUANT|CTX|NCMOE|CACHE|PORT|EFFORT|HOST) printf -v "$k" '%s' "$v" ;; esac
+  done < "$CONF"
+fi
+STOP=0; OC_ARGS=()
+
+usage() {
+cat <<EOF
+opencode-cli - run opencode on a local Qwen4-35B-A3B (llama.cpp), starting the model only while needed
+
+Usage: opencode-cli [options] [opencode args]     (no arguments are required)
+
+Options (defaults shown):
+  --port N        port of the model server               (default: $PORT)
+  --ctx N         context window in tokens               (default: ${CTX:-from config})
+  --ncmoe N       expert layers kept on CPU; lower is faster but
+                  uses more VRAM, raise it if out of memory (default: ${NCMOE:-from config})
+  --cache-ram N   MiB of system RAM for cached prompts   (default: ${CACHE:-from config})
+  --effort LEVEL  thinking effort: low, high or xhigh; xhigh may
+                  think past the reply cap and not answer (default: $EFFORT)
+  --host ADDR     127.0.0.1 = this machine only; 0.0.0.0 = whole
+                  network, with NO password              (default: $HOST)
+  --stop          stop a server left behind by opencode-cli, e.g. after a crash
+  -h, --help      show this help
+
+Starts the model if it is not running (loading takes 15-60 seconds), runs
+opencode in this terminal, and stops the model when you quit opencode. A server
+that was already running, or that another opencode-cli is still using, is left
+running. --ctx, --ncmoe, --cache-ram, --effort and --host only apply when this
+starts the server.
+
+Other arguments go to opencode; put opencode options after --, for example:
+  opencode-cli -- run "fix the failing test"
+Defaults come from $CONF, which install-llm.sh writes.
+Home: https://github.com/ppbrown/local-llm
+EOF
+}
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port|--ctx|--ncmoe|--cache-ram|--effort|--host) [ $# -ge 2 ] || die "$1 needs a value (see --help)" ;;
+  esac
+  case "$1" in
+    -h|--help)   usage; exit 0 ;;
+    --port)      PORT=$2;   shift 2 ;;
+    --ctx)       CTX=$2;    shift 2 ;;
+    --ncmoe)     NCMOE=$2;  shift 2 ;;
+    --cache-ram) CACHE=$2;  shift 2 ;;
+    --effort)    EFFORT=$2; shift 2 ;;
+    --host)      HOST=$2;   shift 2 ;;
+    --stop)      STOP=1;    shift ;;
+    --)          shift; OC_ARGS+=("$@"); break ;;
+    -*)          die "Unknown option: $1 (opencode options go after --, see --help)" ;;
+    *)           OC_ARGS+=("$1"); shift ;;
+  esac
+done
+[ -n "$DIR" ] && [ -n "$QUANT" ] || die "No settings in $CONF. Run install-llm.sh first."
+[[ "$DIR$QUANT" =~ ^[A-Za-z0-9/._-]+$ ]] || die "Bad DIR or QUANT in $CONF"
+case "$EFFORT" in low|high|xhigh) ;; *) die "--effort must be low, high or xhigh" ;; esac
+for v in "$PORT" "$CTX" "$NCMOE" "$CACHE"; do
+  [[ "$v" =~ ^[0-9]+$ ]] || die "--port, --ctx, --ncmoe and --cache-ram must be numbers (check the flags and $CONF)"
+done
+BIN=$DIR/llama.cpp/build/bin/llama-server
+MODEL=$DIR/models/$QUANT/Qwen4-35B-A3B-$QUANT-00001-of-00002.gguf
+LOG=$DIR/logs/server-latest.log
+STATE=$DIR/logs/opencode-cli           # server.pid = server we started; client.PID = live sessions
+PIDFILE=$STATE/server.pid
+URL=http://127.0.0.1:$PORT
+mkdir -p "$STATE" || die "Cannot create $STATE"
+exec 9>"$STATE/lock"                   # serializes start and stop decisions between sessions
+
+answers() { curl -s -m 2 -o /dev/null "$URL/health"; }      # anything listening
+healthy() { curl -sf -m 2 -o /dev/null "$URL/health"; }     # model loaded and ready
+our_pid() {   # pid of the server opencode-cli started, if it is still alive
+  local p; p=$(cat "$PIDFILE" 2>/dev/null)
+  [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = llama-server ] && echo "$p"
+}
+stop_server() {
+  kill "$1" 2>/dev/null
+  for _ in $(seq 30); do kill -0 "$1" 2>/dev/null || break; sleep 1; done
+  kill -9 "$1" 2>/dev/null; rm -f "$PIDFILE"
+}
+other_clients() {
+  local f p
+  for f in "$STATE"/client.*; do
+    [ -e "$f" ] || continue; p=${f##*.}
+    [ "$p" = $$ ] && continue
+    if kill -0 "$p" 2>/dev/null; then echo "$p"; else rm -f "$f"; fi
+  done
+}
+
+if [ "$STOP" = 1 ]; then
+  P=$(our_pid)
+  if [ -n "$P" ]; then stop_server "$P"; echo "Stopped."; else echo "No server started by opencode-cli is running."; fi
+  exit 0
+fi
+
+OC=$(command -v opencode || echo "$HOME/.opencode/bin/opencode")
+[ -x "$OC" ] || die "opencode not found. Run install-llm.sh."
+
+cleanup() {
+  trap '' INT TERM HUP
+  flock 9; rm -f "$STATE/client.$$"
+  local p; p=$(our_pid)
+  if [ -n "$p" ] && [ -z "$(other_clients)" ]; then echo "Stopping the Qwen4 server..." >&2; stop_server "$p"; fi
+  flock -u 9
+}
+
+flock 9
+touch "$STATE/client.$$"
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+SERVER=$(our_pid)
+if [ -n "$SERVER" ]; then
+  healthy || echo "Waiting for the Qwen4 server another opencode-cli started..." >&2
+elif answers; then
+  healthy || echo "Waiting for the server on port $PORT to finish loading..." >&2
+  echo "Using the server already running on port $PORT; it will be left running." >&2
+else
+  [ -x "$BIN" ] || die "Missing $BIN (llama.cpp not built)"
+  [ -f "$MODEL" ] || die "Missing model file: $MODEL"
+  [ -f "${MODEL/00001-of/00002-of}" ] || die "Missing model part 2 of 2"
+  nvidia-smi >/dev/null 2>&1 || die "GPU not responding (nvidia-smi failed). After a driver update, reboot."
+  echo "Starting Qwen4-35B-A3B ($QUANT). Loading the model, usually 15-60 seconds..." >&2
+  # setsid: Ctrl-C in this terminal must not reach the server; cleanup stops it instead
+  setsid "$BIN" -m "$MODEL" \
+    --spec-type draft-mtp --spec-draft-n-max 2 \
+    --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \
+    -ngl 99 --n-cpu-moe "$NCMOE" -fa on -ctk q8_0 -ctv q8_0 \
+    -c "$CTX" -np 1 --cache-ram "$CACHE" --jinja --reasoning-effort "$EFFORT" --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 \
+    --host "$HOST" --port "$PORT" > "$LOG" 2>&1 < /dev/null &
+  SERVER=$!
+  echo $SERVER > "$PIDFILE"
+fi
+
+for _ in $(seq 300); do
+  healthy && break
+  if [ -n "$SERVER" ] && ! kill -0 "$SERVER" 2>/dev/null; then
+    echo "Server exited during startup. Last log lines:" >&2; tail -15 "$LOG" >&2
+    echo "If it ran out of VRAM, try: $0 --ncmoe $((NCMOE + 2))" >&2
+    exit 1
+  fi
+  sleep 2
+done
+healthy || die "Timed out waiting for the server. See $LOG"
+flock -u 9
+
+# Point opencode at this server, with the context the server really has. This overrides only
+# these keys of the opencode config. Reply cap = whole context: opencode 2 sends
+# min(cap, room left) and compacts by context size alone.
+N_CTX=$(curl -sf -m 5 "$URL/props" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["default_generation_settings"]["n_ctx"])' 2>/dev/null)
+[[ "$N_CTX" =~ ^[0-9]+$ ]] || die "Could not read the context size from $URL/props"
+export OPENCODE_CONFIG_CONTENT='{"model":"llama.cpp/qwen4","provider":{"llama.cpp":{"npm":"@ai-sdk/openai-compatible","name":"llama.cpp (local Qwen4)","options":{"baseURL":"'$URL'/v1","apiKey":"none"},"models":{"qwen4":{"name":"Qwen4-35B-A3B-'$QUANT'","limit":{"context":'$N_CTX',"output":'$N_CTX'}}}}}}'
+
+"$OC" "${OC_ARGS[@]}"
+exit $?
