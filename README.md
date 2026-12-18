@@ -25,7 +25,7 @@ Builds llama.cpp, downloads the model size that fits your VRAM, installs opencod
 Installs to `~/Qwen4` by default. Override with `--dir DIR`
 
 
- ownloads 30-65GB.
+Downloads 30-65GB.
 
 
 
