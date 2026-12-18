@@ -11,6 +11,8 @@ Currently supported are Qwen4 backend LLM, and opencode CLI for coding
 
 Linux, one NVIDIA GPU, 16GB+ VRAM.
 
+Building llama.cpp needs git, cmake, a C++ compiler, the CUDA toolkit, and python3.
+
 
 # Scripts
 
@@ -18,9 +20,12 @@ To install Qwen4-35B-A3B and opencode:
 
     ./install-llm.sh
 
-Builds llama.cpp, downloads the model size that fits your VRAM, installs opencode, and saves settings tuned for your GPU in `~/.config/local-llm/config`.
-Installs to `~/Qwen4` by default. Override with `--dir DIR`.
-Needs git, cmake, a C++ compiler, the CUDA toolkit, and python3. Downloads 30-65GB.
+Builds llama.cpp, downloads the model size that fits your VRAM, installs opencode, and saves settings tuned for your GPU in `~/.config/local-llm/config`
+
+Installs to `~/Qwen4` by default. Override with `--dir DIR`
+
+
+ ownloads 30-65GB.
 
 
 
@@ -28,8 +33,26 @@ To code with opencode on the local model:
 
     ./opencode-cli
 
-Starts the model server if needed, and stops it when you quit opencode.
+This starts the model server if needed, and drops you into opencode CLI.
+It will stop the LLM server when you quit opencode.
 
 
 
 See `--help` on either for options. `./install-llm.sh --help` also shows the table of VRAM vs model size.
+
+
+
+# Model Choice
+
+The installer picks the quant that fits your VRAM with few expert layers on the CPU, since those cost speed.
+
+On a 24GB RTX 4090, Q6 was compared against the default Q4:
+
+| | Perplexity on code (lower is better) | Generation speed |
+|---|---|---|
+| UD-Q4_K_M, 4 CPU layers | 2.2309 +/- 0.0195 | ~125 tokens/s |
+| UD-Q6_K, 13 CPU layers | 2.2302 +/- 0.0196 | ~65 tokens/s |
+
+Q6 was no better within measurement error, at half the speed and about 3x slower prompt reading, so 24GB uses Q4.
+
+Q8 was not tested on 24GB. It would need about 22 of 41 expert layers on the CPU, so it would be much slower, and with Q6 already matching Q4 it has no quality to gain. The installer uses Q8 on 40GB+ cards, where it fits.
