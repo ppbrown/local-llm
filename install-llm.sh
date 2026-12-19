@@ -59,7 +59,8 @@ $(table)
 
 Stops if there is no NVIDIA GPU, more than one, or less than 16GB VRAM.
 Needs git, cmake, a C++ compiler and the CUDA toolkit (nvcc) to build llama.cpp, and
-python3 for opencode-cli. Installs opencode if missing, linked into ~/.local/bin.
+python3 for opencode-cli. Installs opencode if missing.
+Copies opencode-cli to ~/.local/bin, replacing any older copy.
 Settings go to $CONF (the old one is kept as .bak).
 Steps already done are skipped and interrupted downloads resume, so it is safe to re-run.
 EOF
@@ -116,6 +117,8 @@ MDIR=$DIR/models/$QUANT
 F1=Qwen4-35B-A3B-$QUANT-00001-of-00002.gguf
 F2=Qwen4-35B-A3B-$QUANT-00002-of-00002.gguf
 CLI=$(dirname "$(readlink -f "$0")")/opencode-cli
+CLI_DEST=$HOME/.local/bin/opencode-cli
+[ -f "$CLI" ] || die "Missing $CLI; it should be next to install-llm.sh"
 
 cat <<EOF
 GPU:      $GPU, $VRAM MiB VRAM, compute $CAP, driver $DRIVER
@@ -164,6 +167,7 @@ echo "Build:    $([ $BUILD = 1 ] && echo "llama.cpp $REF" || echo "skip, already
 [ -z "${MISSING:-}" ] || die "Missing build tools:$MISSING (nvcc is in the CUDA toolkit)"
 [ "$NEED" -le "$FREE" ] || die "Not enough disk space in $P. Pick another place with --dir."
 echo "opencode: ${OC_HAVE:-will be installed from opencode.ai}"
+echo "Command:  $CLI_DEST"
 echo "Settings: $CONF"
 [ $DRY = 0 ] || { echo "Dry run: nothing changed."; exit 0; }
 mkdir -p "$MDIR" "$DIR/logs" || die "Cannot create $DIR"
@@ -199,16 +203,12 @@ fetch() { # FILE SIZE SHA256
 fetch "$F1" "$S1" "$H1"
 fetch "$F2" "$S2" "$H2"
 
-# ---- 3) install opencode, and put it on PATH ----
+# ---- 3) install opencode ----
+# No link into ~/.local/bin: opencode-cli finds it in $OC_BIN, and plain "opencode" on PATH
+# would bypass opencode-cli (no model server, wrong settings).
 if [ -z "$OC_HAVE" ]; then
   echo "Installing opencode..."
   (set -o pipefail; curl -fsSL https://opencode.ai/install | bash) || die "opencode install failed."
-fi
-# symlink into ~/.local/bin: the opencode installer only edits .bashrc, which new login shells
-# and non-interactive shells often skip
-LINK=$HOME/.local/bin/opencode
-if [ -x "$OC_BIN/opencode" ] && [ ! -e "$LINK" -o -L "$LINK" ]; then
-  mkdir -p "$HOME/.local/bin" && ln -sf "$OC_BIN/opencode" "$LINK" || die "Could not link $LINK"
 fi
 command -v opencode >/dev/null || [ -x "$OC_BIN/opencode" ] || die "opencode is not installed."
 
@@ -232,5 +232,17 @@ else
   mv "$CONF.new" "$CONF" && echo "Wrote $CONF"
 fi
 
+# ---- 5) put opencode-cli on PATH ----
+if cmp -s "$CLI" "$CLI_DEST" && [ -x "$CLI_DEST" ]; then echo "$CLI_DEST is already up to date"
+else
+  # install, not cp: it replaces the file, so a running opencode-cli keeps its old version
+  install -D -m 755 "$CLI" "$CLI_DEST" || die "Could not write $CLI_DEST"
+  echo "Copied opencode-cli to $CLI_DEST"
+fi
+
 echo
-echo "Done. To code:  cd your-project && $CLI"
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*) echo "Done. To code:  cd your-project && opencode-cli" ;;
+  *) echo "Done. To code:  cd your-project && $CLI_DEST"
+     echo "Add $HOME/.local/bin to your PATH to run it as just: opencode-cli" ;;
+esac
