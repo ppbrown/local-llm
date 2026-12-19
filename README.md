@@ -20,7 +20,7 @@ To install Qwen4-35B-A3B and opencode:
 
     ./install-llm.sh
 
-Builds llama.cpp, downloads the model size that fits your VRAM, installs opencode, and saves settings tuned for your GPU in `~/.config/local-llm/config`
+Builds llama.cpp, downloads the model size that fits your VRAM, installs opencode, copies `opencode-cli` to `~/.local/bin`, and saves settings tuned for your GPU in `~/.config/local-llm/config`
 
 Installs to `~/Qwen4` by default. Override with `--dir DIR`
 
@@ -31,10 +31,10 @@ Downloads 30-65GB.
 
 To code with opencode on the local model:
 
-    ./opencode-cli
+    opencode-cli
 
 This starts the model server if needed, and drops you into opencode CLI.
-It will stop the LLM server when you quit opencode.
+It will stop the LLM server when you quit opencode, unless you pass `--no-stop`. Then `--stop` stops it later, and `--status` tells you if it is running.
 
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs opencode on the local Qwen4 model: starts llama-server if it is not already up, and stops it
-# again when the last opencode-cli session exits. A server that was already running is left alone.
+# again when the last opencode-cli session exits, unless --no-stop was given. A server that was already running is left alone.
 # ONE slot (-np 1): parallel requests would split the context and fail with "Context size has
 # been exceeded". --cache-ram keeps alternating prompts (main chat, compaction, titles) in RAM.
 # Thinking effort stays at the model default, "high": at "xhigh" it often thinks past the reply
@@ -14,7 +14,7 @@ if [ -f "$CONF" ]; then   # plain KEY=value lines; read, never executed
     case "$k" in DIR|QUANT|CTX|NCMOE|CACHE|PORT|EFFORT|HOST) printf -v "$k" '%s' "$v" ;; esac
   done < "$CONF"
 fi
-STOP=0; OC_ARGS=()
+STOP=0; NOSTOP=0; STATUS=0; OC_ARGS=()
 
 usage() {
 cat <<EOF
@@ -32,11 +32,16 @@ Options (defaults shown):
                   think past the reply cap and not answer (default: $EFFORT)
   --host ADDR     127.0.0.1 = this machine only; 0.0.0.0 = whole
                   network, with NO password              (default: $HOST)
-  --stop          stop a server left behind by opencode-cli, e.g. after a crash
+  --no-stop       leave the model running when you quit; later sessions
+                  reuse it and leave it running too, until --stop
+  --stop          stop a server left running by opencode-cli, via --no-stop
+                  or after a crash
+  --status        say whether the model server is running, then exit
+                  (exit code 0 = running or loading, 1 = not running)
   -h, --help      show this help
 
 Starts the model if it is not running (loading takes 15-60 seconds), runs
-opencode in this terminal, and stops the model when you quit opencode. A server
+opencode in this terminal, and stops the model when you quit opencode (see --no-stop). A server
 that was already running, or that another opencode-cli is still using, is left
 running. --ctx, --ncmoe, --cache-ram, --effort and --host only apply when this
 starts the server.
@@ -63,11 +68,14 @@ while [ $# -gt 0 ]; do
     --effort)    EFFORT=$2; shift 2 ;;
     --host)      HOST=$2;   shift 2 ;;
     --stop)      STOP=1;    shift ;;
+    --no-stop)   NOSTOP=1;  shift ;;
+    --status)    STATUS=1;  shift ;;
     --)          shift; OC_ARGS+=("$@"); break ;;
     -*)          die "Unknown option: $1 (opencode options go after --, see --help)" ;;
     *)           OC_ARGS+=("$1"); shift ;;
   esac
 done
+[ $((STOP + NOSTOP + STATUS)) -le 1 ] || die "Use only one of --stop, --no-stop and --status"
 [ -n "$DIR" ] && [ -n "$QUANT" ] || die "No settings in $CONF. Run install-llm.sh first."
 [[ "$DIR$QUANT" =~ ^[A-Za-z0-9/._-]+$ ]] || die "Bad DIR or QUANT in $CONF"
 case "$EFFORT" in low|high|xhigh) ;; *) die "--effort must be low, high or xhigh" ;; esac
@@ -79,6 +87,7 @@ MODEL=$DIR/models/$QUANT/Qwen4-35B-A3B-$QUANT-00001-of-00002.gguf
 LOG=$DIR/logs/server-latest.log
 STATE=$DIR/logs/opencode-cli           # server.pid = server we started; client.PID = live sessions
 PIDFILE=$STATE/server.pid
+KEEPFILE=$STATE/no-stop                # exists = leave our server running until --stop
 URL=http://127.0.0.1:$PORT
 mkdir -p "$STATE" || die "Cannot create $STATE"
 exec 9>"$STATE/lock"                   # serializes start and stop decisions between sessions
@@ -92,7 +101,7 @@ our_pid() {   # pid of the server opencode-cli started, if it is still alive
 stop_server() {
   kill "$1" 2>/dev/null
   for _ in $(seq 30); do kill -0 "$1" 2>/dev/null || break; sleep 1; done
-  kill -9 "$1" 2>/dev/null; rm -f "$PIDFILE"
+  kill -9 "$1" 2>/dev/null; rm -f "$PIDFILE" "$KEEPFILE"
 }
 other_clients() {
   local f p
@@ -102,6 +111,20 @@ other_clients() {
     if kill -0 "$p" 2>/dev/null; then echo "$p"; else rm -f "$f"; fi
   done
 }
+
+if [ "$STATUS" = 1 ]; then
+  P=$(our_pid)
+  if [ -n "$P" ]; then   # it may be on another port than the default: ask the process
+    PORT=$(tr '\0' '\n' < "/proc/$P/cmdline" | grep -A1 -x -e --port | tail -1); URL=http://127.0.0.1:$PORT
+    WHO="started by opencode-cli, pid $P"
+  elif answers; then
+    WHO="not started by opencode-cli"
+  else
+    echo "Not running."; exit 1
+  fi
+  if healthy; then echo "Running on port $PORT ($WHO)."; else echo "Loading or not responding on port $PORT ($WHO)."; fi
+  exit 0
+fi
 
 if [ "$STOP" = 1 ]; then
   P=$(our_pid)
@@ -116,7 +139,11 @@ cleanup() {
   trap '' INT TERM HUP
   flock 9; rm -f "$STATE/client.$$"
   local p; p=$(our_pid)
-  if [ -n "$p" ] && [ -z "$(other_clients)" ]; then echo "Stopping the Qwen4 server..." >&2; stop_server "$p"; fi
+  if [ -n "$p" ] && [ -e "$KEEPFILE" ]; then
+    echo "Qwen4 server left running; stop it with: opencode-cli --stop" >&2
+  elif [ -n "$p" ] && [ -z "$(other_clients)" ]; then
+    echo "Stopping the Qwen4 server..." >&2; stop_server "$p"
+  fi
   flock -u 9
 }
 
@@ -135,6 +162,7 @@ else
   [ -f "${MODEL/00001-of/00002-of}" ] || die "Missing model part 2 of 2"
   nvidia-smi >/dev/null 2>&1 || die "GPU not responding (nvidia-smi failed). After a driver update, reboot."
   echo "Starting Qwen4-35B-A3B ($QUANT). Loading the model, usually 15-60 seconds..." >&2
+  rm -f "$KEEPFILE"   # left over from a server that died
   # setsid: Ctrl-C in this terminal must not reach the server; cleanup stops it instead
   setsid "$BIN" -m "$MODEL" \
     --spec-type draft-mtp --spec-draft-n-max 2 \
@@ -156,6 +184,7 @@ for _ in $(seq 300); do
   sleep 2
 done
 healthy || die "Timed out waiting for the server. See $LOG"
+[ "$NOSTOP" = 1 ] && [ -n "$SERVER" ] && touch "$KEEPFILE"
 flock -u 9
 
 # Point opencode at this server, with the context the server really has. This overrides only
