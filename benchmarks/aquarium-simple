@@ -1,0 +1,36 @@
+Write a small Go program: an animated ASCII aquarium for the terminal.
+
+## Requirements
+
+- Go stdlib only (no third-party modules). Include a `go.mod`.
+- Draw with ANSI escape codes. Use the alternate screen buffer, hide the cursor.
+- Restore terminal state (cursor, alt screen, colors) on exit, including Ctrl-C (SIGINT/SIGTERM).
+- `q` or Esc key quits
+- Fixed 20 FPS. Render each frame into an off-screen buffer, then write it once (no flicker, no full-screen clear per frame).
+- Handle terminal resize (SIGWINCH): re-query size and re-layout without crashing.
+- All terminal interactions should be done without calling external programs. (e.g. `stty size`)
+- if the terminal is smaller than 24x10, draw only the text "too small" and nothing else.
+
+## Scene
+
+- Water surface at top: animated wave line.
+- Sand at bottom with a few static decorations (rock, shell).
+- 3+ seaweed strands anchored to the sand, swaying with a sine wave, different phases.
+- 5-10 fish of at least 3 different sprites, each facing the direction it swims (sprites are mirrored for left/right). Random speed, depth, and color. Wrap or respawn off-screen.
+- Bubbles rise from fish and seaweed occasionally, wobble sideways, pop at the surface.
+- Colors: 256-color or truecolor ANSI
+
+## options
+
+- `--fish N` (default 8), `--fps N` (default 20), `--mono`, `--seed N` (default: time-based).
+- `--help` lists all flags, says none are required, and shows defaults.
+
+## Done when
+
+- `go vet ./...` and `go build` pass with no warnings.
+- Runs 30+ seconds with no visible flicker, no crash on resize, and CPU use stays low.
+- Terminal is fully restored after quit by any method.
+
+## Output
+
+Notify when all source code files are complete

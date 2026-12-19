@@ -1,0 +1,73 @@
+You are writing a small Go program. Output ONE complete main.go in a single ```go code block, then one line with the build/run command. No other text.
+
+# Task
+
+Animated ASCII aquarium for a Linux terminal. Go 1.21+, standard library only. One file, under 500 lines.
+
+# Hard rules (the code must compile on the first try)
+
+- Every import must be used. Every variable must be used. Check this before answering.
+- Only these imports are allowed: bytes, flag, fmt, math, math/rand, os, os/exec, os/signal, strings, syscall, time, unsafe.
+- Use ASCII characters only in the output art (no unicode, no emoji). Then every character is exactly one terminal column.
+- Do not use goroutine-per-object designs. One main loop, one ticker, one update+draw per frame.
+- Do not call os.Exit after setup. Return from main so deferred cleanup runs.
+
+# Program structure (follow this layout)
+
+1. Constants and sprite data.
+2. Types: cell {ch byte; col int16}, fish, bubble, weed, world.
+3. world methods: resize, step(dt float64), draw, frame.
+4. Terminal helpers: termSize, stty.
+5. main: flags, setup, input goroutine, signal handling, loop, cleanup.
+
+# Rendering
+
+- world.grid is a []cell of size w*h. Each frame: reset all cells to {' ', -1}, draw the scene into the grid, then serialize.
+- frame() builds ONE []byte: for each row write "\x1b[ROW;1H" (ROW is 1-based) then the cells of that row. Emit a color code "\x1b[38;5;Nm" only when the color changes; "\x1b[0m" for color -1 and at row end. Write the whole thing to os.Stdout with a single Write call. Never clear the whole screen per frame.
+- In --mono mode emit no color codes at all.
+- Setup string on start: "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J" (alt screen, hide cursor, no autowrap, clear once).
+- Restore string on exit (deferred): "\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l".
+- A put(x, y, ch, col) helper must ignore out-of-bounds coordinates and ignore spaces (spaces are transparent).
+
+# Terminal size
+
+Use ioctl TIOCGWINSZ:
+
+    var ws [4]uint16
+    _, _, e := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
+
+ws[0] is rows, ws[1] is columns. If e != 0 or either is 0, return 80x24. Call it only at startup and on SIGWINCH, never per frame. After resize, reallocate the grid and write "\x1b[2J" once.
+
+# Input and signals
+
+- Run `stty -g` (with cmd.Stdin = os.Stdin) to save the terminal state, then `stty cbreak -echo`. On exit run `stty <saved>`. If saved is empty, skip both.
+- A goroutine reads os.Stdin into a 16-byte buffer. If it read exactly 1 byte and it is 'q', 'Q', 27 (Esc) or 3 (Ctrl-C), close a quit channel. If Read returns an error, just return from the goroutine.
+- signal.Notify for SIGINT, SIGTERM, SIGHUP, SIGWINCH. SIGWINCH triggers resize; the others make main return.
+- Main loop: select on quit, the signal channel, and ticker.C. Compute dt from real elapsed time, cap it at 0.25 s.
+
+# Scene (top to bottom, rows are 0-based)
+
+- Row 0: water surface. For each x, v = sin(x*0.45 + t*2.5) + 0.5*sin(x*0.17 - t*1.3). Map v in [-1.5, 1.5] to an index 0..3 (clamp) into the chars "_,-~" and use blue/cyan colors (27, 33, 39, 45).
+- Last 2 rows (h-2 and h-1): sand. Pick each char from " .:,'." using a cheap deterministic hash of (x, y) so it does not flicker. Color 179 or 182.
+- Water rows are 1 .. h-3.
+- Seaweed: at least 3 strands, more on wide terminals (about w/20 extra). Each has x as a fraction of width (so it survives resize), a random phase, height 4..8, green color (22, 28, 34, 40). Draw from row h-3 upward. Segment i is '(' if i is even, ')' if odd. Horizontal offset of segment i = round(sin(t*1.5 + phase + i*0.5) * (0.4 + 0.25*i)).
+- Decorations on the sand, drawn after the seaweed: a rock (2 lines: " .--. " and "(____)") at x = w/5, a shell "(@)" at x = w*7/10, pebbles "oOo" at x = w*9/20.
+- Fish: --fish N of them (default 8). Three sprite kinds, defined facing right:
+      "><>"
+      "><(((o>"
+      "  .---. " over "><(___o)>"   (2 lines)
+  Generate the left-facing version by mirroring: pad all lines to equal width, reverse each line, then swap < with >, ( with ), / with \ (use strings.NewReplacer, which swaps in a single pass). Each fish has float x, a speed of 3..12 columns/second (negative = swims left), a depth in [0,1] that maps to a row inside the water, a small sine bob, and a random color from a list of at least 8 colors in 160..220. When fully off-screen on the side it is heading toward, respawn it on the opposite side with new random kind, speed, depth, color. Keep the sprite's lines inside rows 1..h-3.
+- Bubbles: each fish has a small random chance per second to emit a bubble at its mouth (front end); each seaweed strand occasionally emits one at its top. A bubble has base x, float y, upward speed 1.5..4.5 rows/second, a phase, and a kind 0..2 for the chars ".oO". Drawn x = round(base x + sin(t*3 + phase)*0.8). When y < 1.6 draw '*' (pop). Remove it when y < 0.8. Cap the total at 200 bubbles.
+- Draw order: sand, seaweed, decorations, fish, bubbles, water surface.
+- If the terminal is smaller than 24x10, draw only the text "too small" and nothing else.
+
+# CLI
+
+Use the flag package: --fish (int, default 8, clamp 0..200), --fps (int, default 20, clamp 1..60), --mono (bool, default false), --seed (int64, default 0 meaning time-based). Set flag.Usage to a custom function that prints, to stdout: a one-line description, a note that all flags are optional, each flag with its default, and "Keys: q or Esc quits." Parse flags BEFORE touching the terminal, so --help returns instantly without changing terminal state.
+
+# Done when
+
+- `go vet` and `go build` pass.
+- No flicker, no crash on resize, low CPU.
+- Terminal is fully restored on q, Esc, Ctrl-C, SIGTERM, and on panic.
+- A short comment above each major section.
