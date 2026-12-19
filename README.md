@@ -34,7 +34,7 @@ To code with opencode on the local model:
     opencode-cli
 
 This starts the model server if needed, and drops you into opencode CLI.
-It will stop the LLM server when you quit opencode, unless you pass `--no-stop`. Then `--stop` stops it later, and `--status` tells you if it is running.
+It will stop the LLM server when you quit opencode, unless you pass `--no-stop`. Then `--stop` stops it later, and `--status` tells you if it is running, and with what settings.
 
 
 

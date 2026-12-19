@@ -36,7 +36,8 @@ Options (defaults shown):
                   reuse it and leave it running too, until --stop
   --stop          stop a server left running by opencode-cli, via --no-stop
                   or after a crash
-  --status        say whether the model server is running, then exit
+  --status        say whether the model server is running and print the
+                  settings it is really using, then exit
                   (exit code 0 = running or loading, 1 = not running)
   -h, --help      show this help
 
@@ -112,6 +113,27 @@ other_clients() {
   done
 }
 
+show_settings() {   # $1 = pid of our server, or empty
+  # What the server itself reports. Sampling values are defaults: a request can override them.
+  curl -sf -m 5 "$URL/props" | python3 -I -c '
+import json, os, sys
+d = json.load(sys.stdin); g = d["default_generation_settings"]; p = g["params"]
+rows = [("model", os.path.basename(d["model_path"])), ("ctx", g["n_ctx"])]
+rows += [(n, round(p[k], 4)) for n, k in (("temp", "temperature"), ("top-p", "top_p"), ("top-k", "top_k"), ("min-p", "min_p"))]
+for n, v in rows: print(f"  {n:<10} {v}")' 2>/dev/null || echo "  Could not read settings from $URL/props"
+  # /props does not report these, so take them from the command line of the running process
+  [ -n "$1" ] || { echo "  (ncmoe, cache-ram, effort and host are only known for a server opencode-cli started)"; return; }
+  local args i; mapfile -d '' -t args < "/proc/$1/cmdline"
+  for i in "${!args[@]}"; do
+    case "${args[i]}" in
+      --n-cpu-moe)        printf '  %-10s %s\n' ncmoe "${args[i+1]}" ;;
+      --cache-ram)        printf '  %-10s %s\n' cache-ram "${args[i+1]} MiB" ;;
+      --reasoning-effort) printf '  %-10s %s\n' effort "${args[i+1]}" ;;
+      --host)             printf '  %-10s %s\n' host "${args[i+1]}" ;;
+    esac
+  done
+}
+
 if [ "$STATUS" = 1 ]; then
   P=$(our_pid)
   if [ -n "$P" ]; then   # it may be on another port than the default: ask the process
@@ -122,7 +144,7 @@ if [ "$STATUS" = 1 ]; then
   else
     echo "Not running."; exit 1
   fi
-  if healthy; then echo "Running on port $PORT ($WHO)."; else echo "Loading or not responding on port $PORT ($WHO)."; fi
+  if healthy; then echo "Running on port $PORT ($WHO)."; show_settings "$P"; else echo "Loading or not responding on port $PORT ($WHO)."; fi
   exit 0
 fi
 
@@ -168,7 +190,7 @@ else
     --spec-type draft-mtp --spec-draft-n-max 2 \
     --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \
     -ngl 99 --n-cpu-moe "$NCMOE" -fa on -ctk q8_0 -ctv q8_0 \
-    -c "$CTX" -np 1 --cache-ram "$CACHE" --jinja --reasoning-effort "$EFFORT" --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 \
+    -c "$CTX" -np 1 --cache-ram "$CACHE" --jinja --reasoning-effort "$EFFORT" --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0.0 \
     --host "$HOST" --port "$PORT" > "$LOG" 2>&1 < /dev/null &
   SERVER=$!
   echo $SERVER > "$PIDFILE"
