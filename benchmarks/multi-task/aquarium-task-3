@@ -26,3 +26,4 @@ sand, seaweed, decorations, fish, bubbles, water surface.
 - `go vet` and `go build` pass.
 - Fish swim and bubbles rise. Flags work and --help returns instantly.
 - Terminal is fully restored on q, Esc, Ctrl-C, SIGTERM, and on panic.
+- There is a go.mod definition

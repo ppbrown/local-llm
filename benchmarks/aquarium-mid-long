@@ -59,7 +59,7 @@ ws[0] is rows, ws[1] is columns. If e != 0 or either is 0, return 80x24. Call it
   Generate the left-facing version by mirroring: pad all lines to equal width, reverse each line, then swap < with >, ( with ), / with \ (use strings.NewReplacer, which swaps in a single pass). Each fish has float x, a speed of 3..12 columns/second (negative = swims left), a depth in [0,1] that maps to a row inside the water, a small sine bob, and a random color from a list of at least 8 colors in 160..220. When fully off-screen on the side it is heading toward, respawn it on the opposite side with new random kind, speed, depth, color. Keep the sprite's lines inside rows 1..h-3.
 - Bubbles: each fish has a small random chance per second to emit a bubble at its mouth (front end); each seaweed strand occasionally emits one at its top. A bubble has base x, float y, upward speed 1.5..4.5 rows/second, a phase, and a kind 0..2 for the chars ".oO". Drawn x = round(base x + sin(t*3 + phase)*0.8). When y < 1.6 draw '*' (pop). Remove it when y < 0.8. Cap the total at 200 bubbles.
 - Draw order: sand, seaweed, decorations, fish, bubbles, water surface.
-- If the terminal is smaller than 24x10, draw only the text "too small" and nothing else.
+- If the terminal has fewer than 24 columns or fewer than 10 rows, draw only the text "too small" and nothing else.
 
 # CLI
 

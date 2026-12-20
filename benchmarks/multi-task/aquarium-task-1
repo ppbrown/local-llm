@@ -31,7 +31,7 @@ ws[0] is rows, ws[1] is columns. If e != 0 or either is 0, return 80x24. Call it
 
 - Last 2 rows (h-2 and h-1): sand. Pick each char from " .:,'." using a cheap deterministic hash of (x, y) so it does not flicker. Color 179 or 182.
 - Decorations on the sand: a rock (2 lines: " .--. " and "(____)") at x = w/5, a shell "(@)" at x = w*7/10, pebbles "oOo" at x = w*9/20.
-- If the terminal is smaller than 24x10, draw only the text "too small" and nothing else.
+- If the terminal has fewer than 24 columns or fewer than 10 rows, draw only the text "too small" and nothing else.
 
 # Input and signals
 

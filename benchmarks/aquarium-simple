@@ -9,7 +9,7 @@ Write a small Go program: an animated ASCII aquarium for the terminal.
 - Fixed 20 FPS. Render each frame into an off-screen buffer, then write it once (no flicker, no full-screen clear per frame).
 - Handle terminal resize (SIGWINCH): re-query size and re-layout without crashing.
 - All terminal interactions should be done without calling external programs. (e.g. `stty size`)
-- if the terminal is smaller than 24x10, draw only the text "too small" and nothing else.
+- if the terminal has fewer than 24 columns or fewer than 10 rows, draw only the text "too small" and nothing else.
 
 ## Scene
 
