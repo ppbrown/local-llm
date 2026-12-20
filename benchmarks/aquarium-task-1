@@ -1,0 +1,47 @@
+You are writing a small Go program. Output ONE complete main.go in a single ```go code block, then one line with the build/run command. No other text.
+
+# Task
+
+Static ASCII aquarium scene for a Linux terminal. Go 1.21+, standard library only.
+
+# Hard rules (the code must compile on the first try)
+
+- Every import must be used. Every variable must be used.
+- Only these imports are allowed: bytes, flag, fmt, math, math/rand, os, os/exec, os/signal, strings, syscall, time, unsafe.
+- ASCII characters only in the output art.
+- Do not call os.Exit after setup. Return from main so deferred cleanup runs.
+
+# Terminal size
+
+Use ioctl TIOCGWINSZ:
+
+    var ws [4]uint16
+    _, _, e := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
+
+ws[0] is rows, ws[1] is columns. If e != 0 or either is 0, return 80x24. Call it only at startup.
+
+# Rendering
+
+- world.grid is a []cell of size w*h; cell is {ch byte; col int16}. Reset all cells to {' ', -1}, draw the scene into the grid, then serialize.
+- frame() builds ONE []byte: for each row write "\x1b[ROW;1H" (ROW is 1-based) then that row's cells. Emit a color code "\x1b[38;5;Nm" only when the color changes; "\x1b[0m" for color -1 and at row end. Write the whole thing to os.Stdout with a single Write call. Never clear the whole screen per frame.
+- Setup string on start: "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J" (alt screen, hide cursor, no autowrap, clear once). Restore string on exit (deferred): "\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l".
+- A put(x, y, ch, col) helper must ignore out-of-bounds coordinates and ignore spaces (spaces are transparent).
+
+# Scene (static, rows are 0-based)
+
+- Last 2 rows (h-2 and h-1): sand. Pick each char from " .:,'." using a cheap deterministic hash of (x, y) so it does not flicker. Color 179 or 182.
+- Decorations on the sand: a rock (2 lines: " .--. " and "(____)") at x = w/5, a shell "(@)" at x = w*7/10, pebbles "oOo" at x = w*9/20.
+- If the terminal is smaller than 24x10, draw only the text "too small" and nothing else.
+
+# Input and signals
+
+- Run `stty -g` (with cmd.Stdin = os.Stdin) to save the terminal state, then `stty cbreak -echo`. On exit run `stty <saved>`. If saved is empty, skip both.
+- A goroutine reads os.Stdin into a 16-byte buffer. If it read exactly 1 byte and it is 'q', 'Q', 27 (Esc) or 3 (Ctrl-C), close a quit channel. If Read returns an error, just return from the goroutine.
+- signal.Notify for SIGINT, SIGTERM, SIGHUP. Any of these makes main return.
+- After setup, draw the scene once, then wait on the quit channel and the signal channel.
+
+# Done when
+
+- `go vet` and `go build` pass.
+- Terminal is fully restored on q, Esc, Ctrl-C, and SIGTERM, and on panic.
+- A short comment above each major section.

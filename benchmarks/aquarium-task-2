@@ -1,0 +1,25 @@
+You are extending an existing Go ASCII-aquarium program. Its current main.go is provided as context. Output ONE complete updated main.go in a single ```go code block, then one line with the build/run command. No other text. Keep the same hard rules: standard library only, every import used, ASCII art only, no goroutine-per-object, return from main.
+
+# Animation
+
+- Add a main loop: select on the quit channel, the signal channel, and ticker.C. Compute dt from real elapsed time, cap it at 0.25 s. Run the ticker at 20 fps.
+- Keep a float t that advances by dt each frame, and redraw every frame.
+
+# Water surface (animated)
+
+- Row 0: for each x, v = sin(x*0.45 + t*2.5) + 0.5*sin(x*0.17 - t*1.3). Map v in [-1.5, 1.5] to an index 0..3 (clamp) into the chars "_,-~" and use blue/cyan colors (27, 33, 39, 45).
+
+# Seaweed
+
+- At least 3 strands, more on wide terminals (about w/20 extra). Each has x as a fraction of width (so it survives resize), a random phase, height 4..8, green color (22, 28, 34, 40). Draw from row h-3 upward. Segment i is '(' if i is even, ')' if odd. Horizontal offset of segment i = round(sin(t*1.5 + phase + i*0.5) * (0.4 + 0.25*i)).
+- Draw order: sand, seaweed, decorations, water surface.
+
+# Resize
+
+- signal.Notify for SIGWINCH. On SIGWINCH, re-run termSize, reallocate the grid, and write "\x1b[2J" once. Call termSize only at startup and on SIGWINCH, never per frame.
+
+# Done when
+
+- `go vet` and `go build` pass.
+- No flicker, no crash on resize, low CPU.
+- Terminal is still fully restored on q, Esc, Ctrl-C, SIGTERM, and panic.
