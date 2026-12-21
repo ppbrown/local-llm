@@ -2,40 +2,54 @@
 # Install llama.cpp, the Qwen4-35B-A3B quant that suits this GPU, and opencode, then write the
 # settings opencode-cli reads, tuned for maximum capability with one user running one task. Single NVIDIA GPU, 16GB VRAM or more.
 
-# min VRAM MiB | nominal MiB | label | quant | context | GPU weights MiB | MiB per expert layer
-# Weights = first GGUF file minus token_embd (stays on CPU). The 11-22GB per-layer embedding
-# table is read from disk on demand, so it costs disk space but no VRAM.
+# min VRAM MiB | nominal MiB | label | quant | context
+# Model sizes and the VRAM formula are in quant-sizes, next to this script. The 11-22GB
+# per-layer embedding table is read from disk on demand, so it costs disk space but no VRAM.
 TIERS=(
-  "15000|16303|16GB|UD-Q3_K_XL|65536|18181|364"
-  "19000|20470|20GB|UD-IQ4_XS|131072|19222|416"
-  "22500|24564|24GB|UD-Q4_K_M|131072|22224|448"
-  "31000|32607|32GB|UD-Q6_K|131072|27426|562"
-  "39000|40960|40GB|UD-Q8_K_XL|131072|38127|816"
-  "47000|49140|48GB|UD-Q8_K_XL|262144|38127|816"
-  "64000|81559|64GB+|UD-Q8_K_XL|524288|38127|816"
+  "15000|16303|16GB|UD-Q3_K_XL|65536"
+  "19000|20470|20GB|UD-IQ4_XS|131072"
+  "22500|24564|24GB|UD-Q4_K_M|131072"
+  "31000|32607|32GB|UD-Q6_K|131072"
+  "39000|40960|40GB|Q8_0|131072"
+  "47000|49140|48GB|Q8_0|262144"
+  "64000|81559|64GB+|Q8_0|524288"
 )
-LAYERS=41
-# Calibrated on an RTX 4090: UD-Q4_K_M, 128K context, 4 expert layers on CPU = 23660 MiB used.
-FIXED=1530      # compute buffers, CUDA context, MTP draft context
-KV_PER_K=13     # q8_0 KV cache, MiB per 1024 tokens of context
-RESERVE=900     # VRAM left unused
 
 REPO=unsloth/Qwen4-35B-A3B-GGUF
 DIR=$HOME/Qwen4; CTX=""; REF=b13358; DRY=0
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/local-llm/config
+SIZES=$(dirname "$(readlink -f "$0")")/quant-sizes
 
-# calc_ncmoe VRAM_MIB CTX WEIGHTS LAYER_MIB -> expert layers that must stay on the CPU
+# load_sizes FILE -> sets FIXED PER_K RESERVE LAYERS, and SIZE[quant]="weights_MiB layer_MiB"
+declare -A SIZE
+load_sizes() {
+  local k a b
+  [ -f "$1" ] || return 1
+  while read -r k a b _; do
+    case "$k" in ''|\#*) continue ;; esac
+    [[ "$a" =~ ^[0-9]+$ ]] || return 1
+    case "$k" in
+      fixed) FIXED=$a ;; per_1k_ctx) PER_K=$a ;; reserve) RESERVE=$a ;; layers) LAYERS=$a ;;
+      *) [[ "$b" =~ ^[0-9]+$ ]] || return 1; SIZE[$k]="$a $b" ;;
+    esac
+  done < "$1"
+  [ -n "$FIXED" ] && [ -n "$PER_K" ] && [ -n "$RESERVE" ] && [ -n "$LAYERS" ]
+}
+load_sizes "$SIZES" || { echo "ERROR: Missing or bad $SIZES" >&2; exit 1; }
+
+# calc_ncmoe VRAM_MIB CTX QUANT -> expert layers that must stay on the CPU
 calc_ncmoe() {
-  local over=$(( $3 + FIXED + $2 / 1024 * KV_PER_K - ($1 - RESERVE) ))
-  if [ $over -le 0 ]; then echo 0; else echo $(( (over + $4 - 1) / $4 )); fi
+  local w l over; read -r w l <<<"${SIZE[$3]}"
+  over=$(( w + FIXED + $2 / 1024 * PER_K - ($1 - RESERVE) ))
+  if [ $over -le 0 ]; then echo 0; else echo $(( (over + l - 1) / l )); fi
 }
 
 table() {
-  local t min nom label quant ctx weights layer
+  local t min nom label quant ctx
   printf '  %-7s %-12s %-9s %s\n' VRAM QUANT CONTEXT "EXPERT LAYERS ON CPU (of $LAYERS)"
   for t in "${TIERS[@]}"; do
-    IFS='|' read -r min nom label quant ctx weights layer <<<"$t"
-    printf '  %-7s %-12s %-9s %s\n' "$label" "$quant" "$ctx" "$(calc_ncmoe "$nom" "$ctx" "$weights" "$layer")"
+    IFS='|' read -r min nom label quant ctx <<<"$t"
+    printf '  %-7s %-12s %-9s %s\n' "$label" "$quant" "$ctx" "$(calc_ncmoe "$nom" "$ctx" "$quant")"
   done
   echo "  24GB is tested (RTX 4090); the other rows are estimates scaled from it."
 }
@@ -61,7 +75,7 @@ Stops if there is no NVIDIA GPU, more than one, or less than 16GB VRAM.
 Needs git, cmake, a C++ compiler and the CUDA toolkit (nvcc) to build llama.cpp, and
 python3 for opencode-cli. Installs opencode if missing.
 Copies opencode-cli to ~/.local/bin, replacing any older copy.
-Settings go to $CONF (the old one is kept as .bak).
+Settings go to $CONF (the old one is kept as .bak), with a copy of quant-sizes beside it.
 Steps already done are skipped and interrupted downloads resume, so it is safe to re-run.
 EOF
 }
@@ -97,13 +111,13 @@ VRAM=${VRAM// /}; CAP=${CAP// /}; DRIVER=${DRIVER// /}
 
 QUANT=""
 for t in "${TIERS[@]}"; do
-  IFS='|' read -r min _ label quant ctx weights layer <<<"$t"
+  IFS='|' read -r min _ label quant ctx <<<"$t"
   [ "$VRAM" -ge "$min" ] || break
-  LABEL=$label; QUANT=$quant; TCTX=$ctx; WEIGHTS=$weights; LAYER=$layer
+  LABEL=$label; QUANT=$quant; TCTX=$ctx
 done
 [ -n "$QUANT" ] || die "$GPU has $VRAM MiB VRAM; 16GB is the minimum."$'\n'"$(table)"
 CTX=${CTX:-$TCTX}
-NCMOE=$(calc_ncmoe "$VRAM" "$CTX" "$WEIGHTS" "$LAYER")
+NCMOE=$(calc_ncmoe "$VRAM" "$CTX" "$QUANT")
 [ "$NCMOE" -le "$LAYERS" ] || die "--ctx $CTX does not fit in $VRAM MiB VRAM."
 
 # Prompt cache in system RAM: 16GB on a 64GB machine, less on smaller ones.
@@ -213,7 +227,8 @@ fi
 command -v opencode >/dev/null || [ -x "$OC_BIN/opencode" ] || die "opencode is not installed."
 
 # ---- 4) write the settings opencode-cli reads ----
-mkdir -p "$(dirname "$CONF")" || die "Cannot create $(dirname "$CONF")"
+CONF_DIR=$(dirname "$CONF")
+mkdir -p "$CONF_DIR" || die "Cannot create $CONF_DIR"
 cat > "$CONF.new" <<EOF || die "Could not write $CONF"
 # Written by install-llm.sh for: $GPU, $VRAM MiB. Read by opencode-cli.
 # You may edit these; re-running install-llm.sh rewrites them (keeping a .bak).
@@ -231,6 +246,9 @@ else
   [ -e "$CONF" ] && cp -p "$CONF" "$CONF.bak" && echo "Backed up old settings to $CONF.bak"
   mv "$CONF.new" "$CONF" && echo "Wrote $CONF"
 fi
+
+if cmp -s "$SIZES" "$CONF_DIR/quant-sizes"; then echo "$CONF_DIR/quant-sizes is already up to date"
+else cp "$SIZES" "$CONF_DIR/quant-sizes" && echo "Copied quant-sizes to $CONF_DIR" || die "Could not write $CONF_DIR/quant-sizes"; fi
 
 # ---- 5) put opencode-cli on PATH ----
 if cmp -s "$CLI" "$CLI_DEST" && [ -x "$CLI_DEST" ]; then echo "$CLI_DEST is already up to date"

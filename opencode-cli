@@ -14,7 +14,9 @@ if [ -f "$CONF" ]; then   # plain KEY=value lines; read, never executed
     case "$k" in DIR|QUANT|CTX|NCMOE|CACHE|PORT|EFFORT|HOST) printf -v "$k" '%s' "$v" ;; esac
   done < "$CONF"
 fi
-STOP=0; NOSTOP=0; STATUS=0; OC_ARGS=()
+STOP=0; NOSTOP=0; STATUS=0; OC_ARGS=(); AUTO_NCMOE=0; SET_NCMOE=0
+SIZES=$(dirname "$CONF")/quant-sizes   # written by install-llm.sh
+installed() { local d; for d in "$DIR"/models/*/; do [ -d "$d" ] && basename "$d"; done | tr '\n' ' '; }
 
 usage() {
 cat <<EOF
@@ -24,9 +26,12 @@ Usage: opencode-cli [options] [opencode args]     (no arguments are required)
 
 Options (defaults shown):
   --port N        port of the model server               (default: $PORT)
+  --quant Q       model quant in $DIR/models, one of:
+                  $(installed)                         (default: ${QUANT:-from config})
   --ctx N         context window in tokens               (default: ${CTX:-from config})
   --ncmoe N       expert layers kept on CPU; lower is faster but
-                  uses more VRAM, raise it if out of memory (default: ${NCMOE:-from config})
+                  uses more VRAM, raise it if out of memory (default: ${NCMOE:-from config};
+                  with --quant or --ctx, worked out for your VRAM)
   --cache-ram N   MiB of system RAM for cached prompts   (default: ${CACHE:-from config})
   --effort LEVEL  thinking effort: low, high or xhigh; xhigh may
                   think past the reply cap and not answer (default: $EFFORT)
@@ -44,8 +49,8 @@ Options (defaults shown):
 Starts the model if it is not running (loading takes 15-60 seconds), runs
 opencode in this terminal, and stops the model when you quit opencode (see --no-stop). A server
 that was already running, or that another opencode-cli is still using, is left
-running. --ctx, --ncmoe, --cache-ram, --effort and --host only apply when this
-starts the server.
+running. --quant, --ctx, --ncmoe, --cache-ram, --effort and --host only apply
+when this starts the server.
 
 Other arguments go to opencode; put opencode options after --, for example:
   opencode-cli -- run "fix the failing test"
@@ -58,13 +63,14 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --port|--ctx|--ncmoe|--cache-ram|--effort|--host) [ $# -ge 2 ] || die "$1 needs a value (see --help)" ;;
+    --port|--quant|--ctx|--ncmoe|--cache-ram|--effort|--host) [ $# -ge 2 ] || die "$1 needs a value (see --help)" ;;
   esac
   case "$1" in
     -h|--help)   usage; exit 0 ;;
     --port)      PORT=$2;   shift 2 ;;
-    --ctx)       CTX=$2;    shift 2 ;;
-    --ncmoe)     NCMOE=$2;  shift 2 ;;
+    --quant)     QUANT=$2;  AUTO_NCMOE=1; shift 2 ;;
+    --ctx)       CTX=$2;    AUTO_NCMOE=1; shift 2 ;;
+    --ncmoe)     NCMOE=$2;  SET_NCMOE=1;  shift 2 ;;
     --cache-ram) CACHE=$2;  shift 2 ;;
     --effort)    EFFORT=$2; shift 2 ;;
     --host)      HOST=$2;   shift 2 ;;
@@ -111,6 +117,27 @@ other_clients() {
     [ "$p" = $$ ] && continue
     if kill -0 "$p" 2>/dev/null; then echo "$p"; else rm -f "$f"; fi
   done
+}
+
+# calc_ncmoe VRAM_MIB CTX QUANT -> expert layers that must stay on the CPU, from quant-sizes
+# (same formula as install-llm.sh). The file is read as data, never executed.
+calc_ncmoe() {
+  local k a b w="" l="" fixed="" perk="" reserve="" layers="" over n
+  [[ "$1" =~ ^[0-9]+$ ]] || { echo "ERROR: Could not read VRAM size" >&2; return 1; }
+  [ -f "$SIZES" ] || { echo "ERROR: Missing $SIZES; re-run install-llm.sh, or pass --ncmoe" >&2; return 1; }
+  while read -r k a b _; do
+    [[ "$a" =~ ^[0-9]+$ ]] || continue
+    case "$k" in
+      fixed) fixed=$a ;; per_1k_ctx) perk=$a ;; reserve) reserve=$a ;; layers) layers=$a ;;
+      "$3") [[ "$b" =~ ^[0-9]+$ ]] && { w=$a; l=$b; } ;;
+    esac
+  done < "$SIZES"
+  [ -n "$w" ] && [ -n "$fixed" ] && [ -n "$perk" ] && [ -n "$reserve" ] && [ -n "$layers" ] \
+    || { echo "ERROR: No sizes for $3 in $SIZES; pass --ncmoe" >&2; return 1; }
+  over=$(( w + fixed + $2 / 1024 * perk - ($1 - reserve) ))
+  if [ $over -le 0 ]; then n=0; else n=$(( (over + l - 1) / l )); fi
+  [ $n -le $layers ] || { echo "ERROR: --ctx $2 does not fit with $3 in $1 MiB VRAM" >&2; return 1; }
+  echo $n
 }
 
 show_settings() {   # $1 = pid of our server, or empty
@@ -182,7 +209,12 @@ else
   [ -x "$BIN" ] || die "Missing $BIN (llama.cpp not built)"
   [ -f "$MODEL" ] || die "Missing model file: $MODEL"
   [ -f "${MODEL/00001-of/00002-of}" ] || die "Missing model part 2 of 2"
-  nvidia-smi >/dev/null 2>&1 || die "GPU not responding (nvidia-smi failed). After a driver update, reboot."
+  VRAM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null) \
+    || die "GPU not responding (nvidia-smi failed). After a driver update, reboot."
+  if [ "$AUTO_NCMOE" = 1 ] && [ "$SET_NCMOE" = 0 ]; then
+    NCMOE=$(calc_ncmoe "${VRAM// /}" "$CTX" "$QUANT") || exit 1
+    echo "Using --ncmoe $NCMOE for $QUANT at $CTX context on this GPU." >&2
+  fi
   echo "Starting Qwen4-35B-A3B ($QUANT). Loading the model, usually 15-60 seconds..." >&2
   rm -f "$KEEPFILE"   # left over from a server that died
   # setsid: Ctrl-C in this terminal must not reach the server; cleanup stops it instead

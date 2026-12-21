@@ -38,6 +38,14 @@ It will stop the LLM server when you quit opencode, unless you pass `--no-stop`.
 
 
 
+To use another quant you have downloaded into `~/Qwen4/models`, such as Q8_0:
+
+    opencode-cli --quant Q8_0
+
+It works out `--ncmoe` for your VRAM and context, unless you pass `--ncmoe` yourself.
+
+
+
 See `--help` on either for options. `./install-llm.sh --help` also shows the table of VRAM vs model size.
 
 
@@ -55,4 +63,4 @@ On a 24GB RTX 4090, Q6 was compared against the default Q4:
 
 Q6 was no better within measurement error, at half the speed and about 3x slower prompt reading, so 24GB uses Q4.
 
-Q8 was not tested on 24GB. It would need about 22 of 41 expert layers on the CPU, so it would be much slower, and with Q6 already matching Q4 it has no quality to gain. The installer uses Q8 on 40GB+ cards, where it fits.
+Q8_0 on 24GB needs 20 of 41 expert layers on the CPU at 128K context, and runs at about 37 tokens/s, so it is 3x slower, and with Q6 already matching Q4 it has no quality to gain. The installer uses Q8_0 on 40GB+ cards, where it fits. See CONTEXT-notes.md for context size vs speed on 24GB.
