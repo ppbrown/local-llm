@@ -1,12 +1,12 @@
-You are writing a small Go program. Output ONE complete main.go in a single ```go code block, then one line with the build/run command. No other text.
+You are writing a small Go program. 
 
 # Task
 
-Animated ASCII aquarium for a Linux terminal. Go 1.21+, standard library only. One file, under 500 lines.
+Animated ASCII aquarium for a Linux terminal. Go 1.21+, standard library only. 
+Appropriate go.mod
 
-# Hard rules (the code must compile on the first try)
+# Hard rules
 
-- Every import must be used. Every variable must be used. Check this before answering.
 - Only these imports are allowed: bytes, flag, fmt, math, math/rand, os, os/exec, os/signal, strings, syscall, time, unsafe.
 - Use ASCII characters only in the output art (no unicode, no emoji). Then every character is exactly one terminal column.
 - Do not use goroutine-per-object designs. One main loop, one ticker, one update+draw per frame.
@@ -36,7 +36,8 @@ Use ioctl TIOCGWINSZ:
     var ws [4]uint16
     _, _, e := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
 
-ws[0] is rows, ws[1] is columns. If e != 0 or either is 0, return 80x24. Call it only at startup and on SIGWINCH, never per frame. After resize, reallocate the grid and write "\x1b[2J" once.
+ws[0] is rows, ws[1] is columns. If e != 0 or either is 0, return 80colx24rows.
+Call it only at startup and on SIGWINCH, never per frame. After resize, reallocate the grid and write "\x1b[2J" once.
 
 # Input and signals
 

@@ -35,7 +35,8 @@ ws[0] is rows, ws[1] is columns. If e != 0 or either is 0, return 80x24. Call it
 
 # Input and signals
 
-- Run `stty -g` (with cmd.Stdin = os.Stdin) to save the terminal state, then `stty cbreak -echo`. On exit run `stty <saved>`. If saved is empty, skip both.
+- Run `stty -g` (with cmd.Stdin = os.Stdin) to save the terminal state, then `stty cbreak -echo`. On exit run `stty <saved>`. 
+If saved is empty, skip both.
 - A goroutine reads os.Stdin into a 16-byte buffer. If it read exactly 1 byte and it is 'q', 'Q', 27 (Esc) or 3 (Ctrl-C), close a quit channel. If Read returns an error, just return from the goroutine.
 - signal.Notify for SIGINT, SIGTERM, SIGHUP. Any of these makes main return.
 - After setup, draw the scene once, then wait on the quit channel and the signal channel.

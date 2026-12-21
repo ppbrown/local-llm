@@ -7,6 +7,7 @@ Some sample prompts to test effectiveness of tuning
 * aquarium-simple    - try the inverse
 * multi-task         - Split the long one up into seperate tasks for context sake
                        Actvate with agent "/aquarium"
+* multi-task-claude  - Same tasks, set up for Claude Code. Run "claude" in that directory, then "/aquarium"
 
 # My observations
 
