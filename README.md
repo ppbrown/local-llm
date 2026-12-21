@@ -63,4 +63,23 @@ On a 24GB RTX 4090, Q6 was compared against the default Q4:
 
 Q6 was no better within measurement error, at half the speed and about 3x slower prompt reading, so 24GB uses Q4.
 
-Q8_0 on 24GB needs 20 of 41 expert layers on the CPU at 128K context, and runs at about 37 tokens/s, so it is 3x slower, and with Q6 already matching Q4 it has no quality to gain. The installer uses Q8_0 on 40GB+ cards, where it fits. See CONTEXT-notes.md for context size vs speed on 24GB.
+Q8_0 on 24GB needed 20 of 41 expert layers on the CPU at 128K context, and runs at about 37 tokens/s, so it is 3x slower. Because of this, the installer will default to Q8_0 only on 40GB+ cards,
+where it fits fully on GPU. 
+See [CONTEXT-notes.md](CONTEXT-nodes.md) for context size vs speed on 24GB.
+
+# Effort level
+
+When considering whether to use effort high (the default), or xhigh, I originally thought,
+"well, its going to be thinking more, so I should probably give it more context".
+
+It turns out this was a mistake. Giving it 200k on the benchmark long prompt got it stuck
+on a thinking loop,
+where it spent 20 minutes thinking, without changing the code, before exit.
+Keeping it at 128k gave a good result in a good amount of time.
+
+Incidentally, using Q8 took 1h, vs xhigh 128k 11min.
+A claude analysis of code quality between those two suggests,
+
+> If you care about matching the spec, take xhigh-default.
+> If you'd rather maintain the code, take Q8.
+
