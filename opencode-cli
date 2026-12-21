@@ -244,9 +244,21 @@ flock -u 9
 # Point opencode at this server, with the context the server really has. This overrides only
 # these keys of the opencode config. Reply cap = whole context: opencode 2 sends
 # min(cap, room left) and compacts by context size alone.
-N_CTX=$(curl -sf -m 5 "$URL/props" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["default_generation_settings"]["n_ctx"])' 2>/dev/null)
+# The name too comes from the server: a reused server may run another quant than --quant says.
+read -r N_CTX RUN_NAME < <(curl -sf -m 5 "$URL/props" | python3 -I -c '
+import json, os, re, sys
+d = json.load(sys.stdin)
+name = re.sub(r"(-\d{5}-of-\d{5})?\.gguf$", "", os.path.basename(d["model_path"]))
+print(d["default_generation_settings"]["n_ctx"], name)' 2>/dev/null)
 [[ "$N_CTX" =~ ^[0-9]+$ ]] || die "Could not read the context size from $URL/props"
-export OPENCODE_CONFIG_CONTENT='{"model":"llama.cpp/qwen4","provider":{"llama.cpp":{"npm":"@ai-sdk/openai-compatible","name":"llama.cpp (local Qwen4)","options":{"baseURL":"'$URL'/v1","apiKey":"none"},"models":{"qwen4":{"name":"Qwen4-35B-A3B-'$QUANT'","limit":{"context":'$N_CTX',"output":'$N_CTX'}}}}}}'
+[[ "$RUN_NAME" =~ ^[A-Za-z0-9._-]+$ ]] || RUN_NAME=Qwen4-35B-A3B-$QUANT
+export OPENCODE_CONFIG_CONTENT='{"model":"llama.cpp/qwen4","provider":{"llama.cpp":{"npm":"@ai-sdk/openai-compatible","name":"llama.cpp (local Qwen4)","options":{"baseURL":"'$URL'/v1","apiKey":"none"},"models":{"qwen4":{"name":"'$RUN_NAME'","limit":{"context":'$N_CTX',"output":'$N_CTX'}}}}}}'
 
+# The TUI otherwise attaches to opencode's shared background service, which keeps the config
+# (quant name, context) of whichever session started it. --standalone gives it a private server
+# that reads the settings above. Only the TUI takes the flag, not subcommands like "run".
+if [ ${#OC_ARGS[@]} -eq 0 ] || [[ "${OC_ARGS[0]}" == -* ]]; then
+  OC_ARGS=(--standalone "${OC_ARGS[@]}")
+fi
 "$OC" "${OC_ARGS[@]}"
 exit $?
