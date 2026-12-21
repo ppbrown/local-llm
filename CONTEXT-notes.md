@@ -2,6 +2,8 @@
 
 How much context fits on a 24GB card, and what it costs in speed, for each number of expert layers moved to the CPU (`--n-cpu-moe`).
 
+Context sizes are in tokens, with k = 1024: 128k is 131072 tokens, and an 8k step is 8192 tokens. Memory is given separately, in MiB.
+
 Hardware: RTX 4090 24GB, i9-13900K, 62GB RAM.
 
 Model: Qwen4-35B-A3B (native context 1M), in two quants: UD-Q4_K_M and Q8_0.
