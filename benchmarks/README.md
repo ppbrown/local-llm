@@ -28,11 +28,21 @@ that are 300-800 words. So I ensured the multi-part tasks stayed within that.
 Sure enough, I think the results of the multi-part experiment turned out much nicer.
 but... it takes much longer to complete
 
-# use of opencode xhigh
+# Notes on context size
 
-When I tried to run the multi-task challege with opencode and_qwen4 xhigh efort, 
-with my default context size of 128k, it bombed out. I had to bump it a little:
+By default, my wrapper uses a token context size of 128k.  If you use larger than that
+on a 24GB box, it has to offload even more layers to CPU, which makes things slower.
+(See [../CONTEXT-notes.md](../CONTEXT-notes.md))
+
+When I tried use of "opencode --effort xhigh" on the multi-task challege, I had to bump it up:
+
 
     opencode-cli --effort xhigh --ctx 163840
 
-Then it completed successfully
+Then it completed successfully.
+
+**HOWEVER**
+
+When I tried to run it agian with normal "high".. it still ran out of context.
+Bumping up part 1 from around 300 words, to 480, seems to be the culprit. So be warned, 
+small changes like that can cost you in performance!
