@@ -5,9 +5,11 @@ Some sample prompts to test effectiveness of tuning
 * aquarium-mid       - The original spec I started testing with
 * aquarium-mid-long  - an expanded spec to supposedly make it easier for opencode
 * aquarium-simple    - try the inverse
-* multi-task         - Split the long one up into seperate tasks for context sake
-                       Actvate with agent "/aquarium"
-* multi-task-claude  - Same tasks, set up for Claude Code. Run "claude" in that directory, then "/aquarium"
+
+* multi-task         
+    - Split the long one up into seperate tasks for context sake
+    - Actvate with "/aquarium", in either opencode, OR claude
+    - Agentic config under either .opencode/  or .claude
 
 # My observations
 
