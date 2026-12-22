@@ -27,3 +27,12 @@ that are 300-800 words. So I ensured the multi-part tasks stayed within that.
 
 Sure enough, I think the results of the multi-part experiment turned out much nicer.
 but... it takes much longer to complete
+
+# use of opencode xhigh
+
+When I tried to run the multi-task challege with opencode and_qwen4 xhigh efort, 
+with my default context size of 128k, it bombed out. I had to bump it a little:
+
+    opencode-cli --effort xhigh --ctx 163840
+
+Then it completed successfully

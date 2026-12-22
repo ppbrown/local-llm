@@ -67,6 +67,10 @@ Q8_0 on 24GB needed 20 of 41 expert layers on the CPU at 128K context, and runs 
 where it fits fully on GPU. 
 See [CONTEXT-notes.md](CONTEXT-nodes.md) for context size vs speed on 24GB.
 
+# Temperature
+
+I read that for coding, a lower temperature is better. So I lowered default temp from 1.0, to 0.6
+
 # Effort level
 
 When considering whether to use effort high (the default), or xhigh, I originally thought,
