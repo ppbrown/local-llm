@@ -75,6 +75,8 @@ Stops if there is no NVIDIA GPU, more than one, or less than 16GB VRAM.
 Needs git, cmake, a C++ compiler and the CUDA toolkit (nvcc) to build llama.cpp, and
 python3 for opencode-cli. Installs opencode if missing.
 Copies opencode-cli to ~/.local/bin, replacing any older copy.
+If you have ~/.claude/CLAUDE.md but no global opencode AGENTS.md, warns that opencode will use
+the former, and asks whether to create an empty AGENTS.md to stop that (default: no).
 Settings go to $CONF (the old one is kept as .bak), with a copy of quant-sizes beside it.
 Steps already done are skipped and interrupted downloads resume, so it is safe to re-run.
 EOF
@@ -183,6 +185,29 @@ echo "Build:    $([ $BUILD = 1 ] && echo "llama.cpp $REF" || echo "skip, already
 echo "opencode: ${OC_HAVE:-will be installed from opencode.ai}"
 echo "Command:  $CLI_DEST"
 echo "Settings: $CONF"
+
+# opencode falls back to Claude's global file when it has no global AGENTS.md of its own
+CLAUDE_MD=$HOME/.claude/CLAUDE.md
+AGENTS_MD=${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md
+if [ -f "$CLAUDE_MD" ] && [ ! -e "$AGENTS_MD" ]; then
+  echo
+  echo "WARNING: opencode will pull in $CLAUDE_MD, because $AGENTS_MD does not exist."
+  if [ $DRY = 1 ]; then
+    echo "A real run will ask whether to create an empty $AGENTS_MD to stop that."
+  elif [ -t 0 ]; then
+    read -r -p "Create an empty $AGENTS_MD to override this? [y/N] " REPLY
+    case "$REPLY" in
+      [yY]|[yY][eE][sS])
+        mkdir -p "$(dirname "$AGENTS_MD")" && : > "$AGENTS_MD" || die "Could not create $AGENTS_MD"
+        echo "Created $AGENTS_MD" ;;
+      *) echo "Not created; opencode will use $CLAUDE_MD." ;;
+    esac
+  else
+    echo "Not a terminal, so not asking. To stop that: touch $AGENTS_MD"
+  fi
+  echo
+fi
+
 [ $DRY = 0 ] || { echo "Dry run: nothing changed."; exit 0; }
 mkdir -p "$MDIR" "$DIR/logs" || die "Cannot create $DIR"
 
