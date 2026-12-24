@@ -22,9 +22,11 @@ If `spec` is not in the list above, tell the user that a file named `spec` is re
 
 If `spec-global` already exists, ask the user whether to use the existing one or regenerate it, and wait for the answer.
 If they want to use it, and `spec-nonglobal` also exists, skip to step 2.
-If they want to use it but `spec-nonglobal` is missing, tell them it has to be regenerated, and run the agent.
 
-Launch agent `spec-global` with prompt: "Split ./spec into spec-global and spec-nonglobal."
+Otherwise launch agent `spec-global`, with one of these prompts:
+
+- If they want to use the existing `spec-global`, but `spec-nonglobal` is missing: "Keep the existing spec-global unchanged. Create only spec-nonglobal from ./spec."
+- If `spec-global` does not exist, or they want to regenerate it: "Split ./spec into spec-global and spec-nonglobal."
 
 Then check that `spec-global` and `spec-nonglobal` both exist.
 
