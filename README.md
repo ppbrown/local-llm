@@ -16,10 +16,15 @@ Linux, one NVIDIA GPU, 16GB+ VRAM.
 
 Building llama.cpp needs git, cmake, a C++ compiler, the CUDA toolkit, and python3.
 
+# Install
 
-# Scripts
+You may choose to install Qwen4, or Mistral, or both.
+Just don' try running both at the same tie.
 
-To install Qwen4-35B-A3B and opencode:
+
+# Qwen4 Path
+
+To install Qwen4-35B-A3B and opencode (front end)
 
     ./install-qwen4.sh
 
@@ -57,7 +62,7 @@ See `--help` on either for options. `./install-qwen4.sh --help` also shows the t
 
 **UNTESTED: `install-nano.sh` and `vibe-cli` have not been run on real target hardware yet. The settings are best guesses.**
 
-To install Mistral 5 Nano (NemoChonk-Nano-95B-A7B) and Mistral Vibe:
+To install Mistral 5 Nano (NemoChonk-Nano-95B-A7B) and Mistral Vibe (front end)
 
     ./install-nano.sh
 
@@ -102,7 +107,7 @@ See [CONTEXT-notes.md](CONTEXT-nodes.md) for context size vs speed on 24GB.
 
 I read that for coding, a lower temperature is better. So I lowered default temp from 1.0, to 0.6
 
-# Effort level
+# Effort level vs context size
 
 When considering whether to use effort high (the default), or xhigh, I originally thought,
 "well, its going to be thinking more, so I should probably give it more context".
