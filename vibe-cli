@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+# UNTESTED on real target hardware: the server settings are best guesses.
+# Runs Mistral Vibe on the local Mistral 5 Nano (NemoChonk 95B): starts llama-server if it is not
+# already up, and stops it again when the last vibe-cli session exits, unless --no-stop was given.
+# ONE slot (-np 1): parallel requests would split the context. --cache-ram keeps alternating
+# prompts (main chat, subagents, titles) in RAM.
+# --moe-cache-fit: most experts do not fit in VRAM. llama-server measures the free memory at start
+# and keeps the most used experts on the GPU.
+# Settings come from the config file install-nano.sh writes for this machine.
+
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/local-llm
+CONF=$CONF_DIR/nano.config
+DIR=""; BIN=""; QUANT=""; CTX=""; CACHE=""; MTP=0; PORT=8081; EFFORT=high; HOST=127.0.0.1
+if [ -f "$CONF" ]; then   # plain KEY=value lines; read, never executed
+  while IFS='=' read -r k v; do
+    case "$k" in DIR|BIN|QUANT|CTX|CACHE|MTP|PORT|EFFORT|HOST) printf -v "$k" '%s' "$v" ;; esac
+  done < "$CONF"
+fi
+NCMOE=""; VISION=0; STOP=0; NOSTOP=0; STATUS=0; VIBE_ARGS=()
+installed() { local d; for d in "$DIR"/models/*/; do [ -d "$d" ] && basename "$d"; done | tr '\n' ' '; }
+
+usage() {
+cat <<EOF
+vibe-cli - run Mistral Vibe on a local Mistral 5 Nano (llama.cpp), starting the model only while needed
+
+Usage: vibe-cli [options] [vibe args]     (no arguments are required)
+
+Options (defaults shown):
+  --port N        port of the model server               (default: $PORT)
+  --quant Q       model quant in $DIR/models, one of:
+                  $(installed)                         (default: ${QUANT:-from config})
+  --ctx N         context window in tokens               (default: ${CTX:-from config})
+  --cache-ram N   MiB of system RAM for cached prompts   (default: ${CACHE:-from config})
+  --ncmoe N       do not cache experts on the GPU; instead keep those of the
+                  first N of the 40 blocks on the CPU for good. A fallback
+                  if the automatic way fails: try 28 on 24GB (default: automatic)
+  --mtp, --no-mtp use the MTP draft model or not (needs install-nano.sh --mtp;
+                  takes VRAM from the experts)           (default: $([ "$MTP" = 1 ] && echo on || echo off))
+  --vision        accept images; needs mmproj-BF16.gguf in $DIR/models.
+                  Runs on the CPU, so it uses no VRAM    (default: off)
+  --effort LEVEL  thinking effort: low, high or max      (default: $EFFORT)
+  --host ADDR     127.0.0.1 = this machine only; 0.0.0.0 = whole
+                  network, with NO password              (default: $HOST)
+  --no-stop       leave the model running when you quit; later sessions
+                  reuse it and leave it running too, until --stop
+  --stop          stop a server left running by vibe-cli, via --no-stop
+                  or after a crash
+  --status        say whether the model server is running and print the
+                  settings it is really using, then exit
+                  (exit code 0 = running or loading, 1 = not running)
+  -h, --help      show this help
+
+Starts the model if it is not running (loading takes a few minutes), runs Vibe in
+this terminal, and stops the model when you quit Vibe (see --no-stop). A server that
+was already running, or that another vibe-cli is still using, is left running.
+--quant, --ctx, --cache-ram, --ncmoe, --mtp, --vision and --host only apply when this
+starts the server; --effort always applies.
+
+The GPU only has room for one model. A Qwen4 server that opencode-cli left running is
+stopped first; if an opencode-cli session is still open, vibe-cli refuses to start.
+
+Your own Vibe settings (~/.vibe) are used but not changed. Vibe telemetry is off in vibe-cli.
+Other arguments go to Vibe; put Vibe options after --, for example:
+  vibe-cli -- --prompt "fix the failing test"
+Defaults come from $CONF, which install-nano.sh writes.
+Home: https://github.com/ppbrown/local-llm
+EOF
+}
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port|--quant|--ctx|--ncmoe|--cache-ram|--effort|--host) [ $# -ge 2 ] || die "$1 needs a value (see --help)" ;;
+  esac
+  case "$1" in
+    -h|--help)   usage; exit 0 ;;
+    --port)      PORT=$2;   shift 2 ;;
+    --quant)     QUANT=$2;  shift 2 ;;
+    --ctx)       CTX=$2;    shift 2 ;;
+    --cache-ram) CACHE=$2;  shift 2 ;;
+    --ncmoe)     NCMOE=$2;  shift 2
+                 [[ "$NCMOE" =~ ^[0-9]+$ ]] || die "--ncmoe must be a number" ;;
+    --mtp)       MTP=1;     shift ;;
+    --no-mtp)    MTP=0;     shift ;;
+    --vision)    VISION=1;  shift ;;
+    --effort)    EFFORT=$2; shift 2 ;;
+    --host)      HOST=$2;   shift 2 ;;
+    --stop)      STOP=1;    shift ;;
+    --no-stop)   NOSTOP=1;  shift ;;
+    --status)    STATUS=1;  shift ;;
+    --)          shift; VIBE_ARGS+=("$@"); break ;;
+    -*)          die "Unknown option: $1 (Vibe options go after --, see --help)" ;;
+    *)           VIBE_ARGS+=("$1"); shift ;;
+  esac
+done
+[ $((STOP + NOSTOP + STATUS)) -le 1 ] || die "Use only one of --stop, --no-stop and --status"
+[ -n "$DIR" ] && [ -n "$BIN" ] && [ -n "$QUANT" ] || die "No settings in $CONF. Run install-nano.sh first."
+[[ "$DIR$BIN$QUANT" =~ ^[A-Za-z0-9/._-]+$ ]] || die "Bad DIR, BIN or QUANT in $CONF"
+# The model's chat template fails on any other level
+case "$EFFORT" in low|high|max) ;; *) die "--effort must be low, high or max" ;; esac
+for v in "$PORT" "$CTX" "$CACHE"; do
+  [[ "$v" =~ ^[0-9]+$ ]] || die "--port, --ctx and --cache-ram must be numbers (check the flags and $CONF)"
+done
+LOG=$DIR/logs/server-latest.log
+STATE=$DIR/logs/vibe-cli               # server.pid = server we started; client.PID = live sessions
+PIDFILE=$STATE/server.pid
+KEEPFILE=$STATE/no-stop                # exists = leave our server running until --stop
+URL=http://127.0.0.1:$PORT
+mkdir -p "$STATE" || die "Cannot create $STATE"
+exec 9>"$STATE/lock"                   # serializes start and stop decisions between sessions
+
+answers() { curl -s -m 2 -o /dev/null "$URL/health"; }      # anything listening
+healthy() { curl -sf -m 2 -o /dev/null "$URL/health"; }     # model loaded and ready
+our_pid() {   # pid of the server vibe-cli started, if it is still alive
+  local p; p=$(cat "$PIDFILE" 2>/dev/null)
+  [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = llama-server ] && echo "$p"
+}
+stop_server() {
+  kill "$1" 2>/dev/null
+  for _ in $(seq 30); do kill -0 "$1" 2>/dev/null || break; sleep 1; done
+  kill -9 "$1" 2>/dev/null; rm -f "$PIDFILE" "$KEEPFILE"
+}
+other_clients() {
+  local f p
+  for f in "$STATE"/client.*; do
+    [ -e "$f" ] || continue; p=${f##*.}
+    [ "$p" = $$ ] && continue
+    if kill -0 "$p" 2>/dev/null; then echo "$p"; else rm -f "$f"; fi
+  done
+}
+
+# free_gpu CONFIG CLI: the GPU has room for one model, so stop the server that the other CLI left
+# running (--no-stop, or a crash). Fails if a session of that CLI is still open.
+free_gpu() {
+  local k v dir="" f p
+  [ -f "$1" ] || return 0
+  while IFS='=' read -r k v; do [ "$k" = DIR ] && dir=$v; done < "$1"
+  local state=$dir/logs/$2
+  [ -n "$dir" ] && [ -d "$state" ] || return 0
+  for f in "$state"/client.*; do
+    [ -e "$f" ] || continue; p=${f##*.}
+    if tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline" | grep -q -- "$2"; then
+      echo "ERROR: $2 is still open (pid $p) and is using the GPU. Quit it first." >&2; return 1
+    fi
+  done
+  p=$(cat "$state/server.pid" 2>/dev/null)
+  [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = llama-server ] || return 0
+  echo "Stopping the model server that $2 left running, to free the GPU..." >&2
+  kill "$p" 2>/dev/null
+  for _ in $(seq 30); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+  kill -9 "$p" 2>/dev/null
+  rm -f "$state/server.pid" "$state/no-stop"
+}
+
+show_settings() {   # $1 = pid of our server, or empty
+  # What the server itself reports. Sampling values are defaults: a request can override them.
+  curl -sf -m 5 "$URL/props" | python3 -I -c '
+import json, os, sys
+d = json.load(sys.stdin); g = d["default_generation_settings"]; p = g["params"]
+rows = [("model", os.path.basename(d["model_path"])), ("ctx", g["n_ctx"])]
+rows += [(n, round(p[k], 4)) for n, k in (("temp", "temperature"), ("top-p", "top_p"), ("top-k", "top_k"), ("min-p", "min_p"))]
+rows += [("vision", "on" if (d.get("modalities") or {}).get("vision") else "off")]
+for n, v in rows: print(f"  {n:<10} {v}")' 2>/dev/null || echo "  Could not read settings from $URL/props"
+  # /props does not report these, so take them from the command line of the running process
+  [ -n "$1" ] || { echo "  (experts, mtp, cache-ram and host are only known for a server vibe-cli started)"; return; }
+  local args i mtp=off experts="GPU cache, chosen by --moe-cache-fit"; mapfile -d '' -t args < "/proc/$1/cmdline"
+  for i in "${!args[@]}"; do
+    case "${args[i]}" in
+      --n-cpu-moe)        experts="first ${args[i+1]} blocks on CPU, no GPU cache" ;;
+      --spec-type)        mtp=on ;;
+      --cache-ram)        printf '  %-10s %s\n' cache-ram "${args[i+1]} MiB" ;;
+      --host)             printf '  %-10s %s\n' host "${args[i+1]}" ;;
+    esac
+  done
+  printf '  %-10s %s\n' mtp "$mtp" experts "$experts"
+  local fit; fit=$(grep -a -o 'same as: .*' "$LOG" 2>/dev/null | tail -1)
+  [ -z "$fit" ] || printf '  %-10s %s\n' "fit chose" "${fit#same as: }"
+}
+
+if [ "$STATUS" = 1 ]; then
+  P=$(our_pid)
+  if [ -n "$P" ]; then   # it may be on another port than the default: ask the process
+    PORT=$(tr '\0' '\n' < "/proc/$P/cmdline" | grep -A1 -x -e --port | tail -1); URL=http://127.0.0.1:$PORT
+    WHO="started by vibe-cli, pid $P"
+  elif answers; then
+    WHO="not started by vibe-cli"
+  else
+    echo "Not running."; exit 1
+  fi
+  if healthy; then echo "Running on port $PORT ($WHO)."; show_settings "$P"; else echo "Loading or not responding on port $PORT ($WHO)."; fi
+  exit 0
+fi
+
+if [ "$STOP" = 1 ]; then
+  P=$(our_pid)
+  if [ -n "$P" ]; then stop_server "$P"; echo "Stopped."; else echo "No server started by vibe-cli is running."; fi
+  exit 0
+fi
+
+VIBE=$(command -v vibe || echo "$HOME/.local/bin/vibe")
+[ -x "$VIBE" ] || die "vibe not found. Run install-nano.sh."
+
+cleanup() {
+  trap '' INT TERM HUP
+  flock 9; rm -f "$STATE/client.$$"
+  local p; p=$(our_pid)
+  if [ -n "$p" ] && [ -e "$KEEPFILE" ]; then
+    echo "Nano server left running; stop it with: vibe-cli --stop" >&2
+  elif [ -n "$p" ] && [ -z "$(other_clients)" ]; then
+    echo "Stopping the Nano server..." >&2; stop_server "$p"
+  fi
+  flock -u 9
+}
+
+flock 9
+touch "$STATE/client.$$"
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+SERVER=$(our_pid)
+if [ -n "$SERVER" ]; then
+  # it may be on another port than the default: ask the process
+  PORT=$(tr '\0' '\n' < "/proc/$SERVER/cmdline" | grep -A1 -x -e --port | tail -1); URL=http://127.0.0.1:$PORT
+  healthy || echo "Waiting for the Nano server another vibe-cli started..." >&2
+elif answers; then
+  healthy || echo "Waiting for the server on port $PORT to finish loading..." >&2
+  echo "Using the server already running on port $PORT; it will be left running." >&2
+else
+  free_gpu "$CONF_DIR/config" opencode-cli || exit 1
+  [ -x "$BIN" ] || die "Missing $BIN (llama.cpp not built)"
+  MODEL=""
+  for f in "$DIR/models/$QUANT"/*-00001-of-*.gguf "$DIR/models/$QUANT"/*.gguf; do
+    [ -f "$f" ] && { MODEL=$f; break; }
+  done
+  [ -n "$MODEL" ] || die "No model file in $DIR/models/$QUANT"
+  [ -f "${MODEL/00001-of/00002-of}" ] || die "Missing model part 2 of 2"
+  nvidia-smi >/dev/null 2>&1 || die "GPU not responding (nvidia-smi failed). After a driver update, reboot."
+  EXTRA=()
+  if [ -n "$NCMOE" ]; then EXTRA+=(--n-cpu-moe "$NCMOE"); else EXTRA+=(--moe-cache-fit); fi
+  if [ "$MTP" = 1 ]; then
+    DRAFT=$DIR/models/mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf
+    [ -f "$DRAFT" ] || die "Missing $DRAFT. Run install-nano.sh --mtp, or use --no-mtp."
+    EXTRA+=(--spec-type draft-mtp --spec-draft-model "$DRAFT" --spec-draft-n-max 2)
+  fi
+  if [ "$VISION" = 1 ]; then
+    [ -f "$DIR/models/mmproj-BF16.gguf" ] || die "Missing $DIR/models/mmproj-BF16.gguf (see install-nano.sh --help)"
+    EXTRA+=(--mmproj "$DIR/models/mmproj-BF16.gguf" --no-mmproj-offload)
+  fi
+  echo "Starting Mistral 5 Nano ($QUANT). Loading the model, usually 1-3 minutes..." >&2
+  rm -f "$KEEPFILE"   # left over from a server that died
+  # setsid: Ctrl-C in this terminal must not reach the server; cleanup stops it instead
+  # 9>&-: the server must not hold the lock
+  setsid "$BIN" -m "$MODEL" -ngl 99 "${EXTRA[@]}" -fa on \
+    -c "$CTX" -np 1 --cache-ram "$CACHE" --jinja --reasoning-effort "$EFFORT" \
+    --temp 1.0 --top-p 1.0 --top-k 0 --min-p 0.005 \
+    --host "$HOST" --port "$PORT" > "$LOG" 2>&1 < /dev/null 9>&- &
+  SERVER=$!
+  echo $SERVER > "$PIDFILE"
+fi
+
+for _ in $(seq 450); do
+  healthy && break
+  if [ -n "$SERVER" ] && ! kill -0 "$SERVER" 2>/dev/null; then
+    echo "Server exited during startup. Last log lines:" >&2; tail -15 "$LOG" >&2
+    echo "If it ran out of memory, try a smaller --ctx or --cache-ram, or: vibe-cli --ncmoe ${NCMOE:-28}" >&2
+    exit 1
+  fi
+  sleep 2
+done
+healthy || die "Timed out waiting for the server. See $LOG"
+
+# Tell Vibe what the server really has: a reused server may differ from the options given here.
+read -r N_CTX RUN_NAME IMAGES < <(curl -sf -m 5 "$URL/props" | python3 -I -c '
+import json, os, re, sys
+d = json.load(sys.stdin)
+name = re.sub(r"(-\d{5}-of-\d{5})?\.gguf$", "", os.path.basename(d["model_path"]))
+print(d["default_generation_settings"]["n_ctx"], name.replace(" ", "_"), "true" if (d.get("modalities") or {}).get("vision") else "false")' 2>/dev/null)
+[[ "$N_CTX" =~ ^[0-9]+$ ]] || die "Could not read the context size from $URL/props"
+[[ "$RUN_NAME" =~ ^[A-Za-z0-9._-]*NemoChonk[A-Za-z0-9._-]*$ ]] || die "The server on port $PORT runs another model ($RUN_NAME). Stop it, or use --port."
+[ "$NOSTOP" = 1 ] && [ -n "$SERVER" ] && touch "$KEEPFILE"
+flock -u 9
+
+# Settings for this run only; they override ~/.vibe/config.toml without changing it.
+# One subagent at a time, because the server has one slot. The long timeouts are for reading
+# long prompts. The shared app server would keep the settings of whichever session started it.
+export VIBE_ACTIVE_MODEL=local-nano
+export VIBE_PROVIDERS='[{"name":"local-llm","api_base":"'$URL'/v1","api_key_env_var":"","api_style":"openai","backend":"generic"}]'
+export VIBE_MODELS='[{"name":"nano","provider":"local-llm","alias":"local-nano","display_name":"'$RUN_NAME' (local)","temperature":1.0,"top_p":1.0,"thinking":"'$EFFORT'","thinking_levels":["low","high","max"],"max_context_length":'$N_CTX',"supports_images":'$IMAGES'}]'
+export VIBE_UTILITY_MODELS='{"title":"active","smart_approve":"active"}'
+export VIBE_MAX_CONCURRENT_SUBAGENTS=1 VIBE_API_TIMEOUT=3600 VIBE_API_STREAM_IDLE_TIMEOUT=0
+export VIBE_ENABLE_TELEMETRY=false VIBE_EXPERIMENTAL_SHARED_APP_SERVER=false
+
+"$VIBE" "${VIBE_ARGS[@]}" 9>&-
+exit $?

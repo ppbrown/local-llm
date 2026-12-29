@@ -5,7 +5,10 @@ out local AI, and think it worse than its true capacity.
 
 Note that the tuning target is to maximize capability of "One user, One Task"
 
-Currently supported are Qwen4 backend LLM, and opencode CLI for coding
+Currently supported:
+
+- Qwen4 backend LLM, with opencode CLI for coding
+- Mistral 5 Nano backend LLM, with Mistral Vibe CLI for coding (**UNTESTED**)
 
 # Requirements
 
@@ -18,7 +21,7 @@ Building llama.cpp needs git, cmake, a C++ compiler, the CUDA toolkit, and pytho
 
 To install Qwen4-35B-A3B and opencode:
 
-    ./install-llm.sh
+    ./install-qwen4.sh
 
 Builds llama.cpp, downloads the model size that fits your VRAM, installs opencode, copies `opencode-cli` to `~/.local/bin`, and saves settings tuned for your GPU in `~/.config/local-llm/config`
 
@@ -46,7 +49,35 @@ It works out `--ncmoe` for your VRAM and context, unless you pass `--ncmoe` your
 
 
 
-See `--help` on either for options. `./install-llm.sh --help` also shows the table of VRAM vs model size.
+See `--help` on either for options. `./install-qwen4.sh --help` also shows the table of VRAM vs model size.
+
+
+
+# Mistral 5 Nano (UNTESTED)
+
+**UNTESTED: `install-nano.sh` and `vibe-cli` have not been run on real target hardware yet. The settings are best guesses.**
+
+To install Mistral 5 Nano (NemoChonk-Nano-95B-A7B) and Mistral Vibe:
+
+    ./install-nano.sh
+
+It needs 32GB+ RAM as well as 16GB+ VRAM, because most of the model stays in system RAM. With 64GB RAM it uses the 4-bit quant, a 53GB download. If you already have the GGUF files, use them with `--gguf-dir DIR`.
+
+It installs to `~/Nano`, with its own llama.cpp build, and saves settings in `~/.config/local-llm/nano.config`. An existing Qwen4 install is not touched.
+
+To code with Vibe on the local model:
+
+    vibe-cli
+
+It takes the same `--no-stop`, `--stop` and `--status` options as `opencode-cli`. `vibe-cli --status` also shows how llama.cpp chose to divide the model between GPU and RAM.
+
+## Switching between the two
+
+Quit one, then start the other. The GPU only has room for one model, so if a server was left running with `--no-stop`, the other command stops it first. If the other command is still open, you get an error telling you to quit it.
+
+If you installed Qwen4 before Nano support was added, re-run its installer once, with the same options as before. It skips what is already done, and updates `opencode-cli`:
+
+    ./install-qwen4.sh
 
 
 

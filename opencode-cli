@@ -5,7 +5,7 @@
 # been exceeded". --cache-ram keeps alternating prompts (main chat, compaction, titles) in RAM.
 # Thinking effort stays at the model default, "high": at "xhigh" it often thinks past the reply
 # cap and never answers (7 of 18 benchmark coding runs, 32K cap).
-# Settings come from the config file install-llm.sh writes for this GPU.
+# Settings come from the config file install-qwen4.sh writes for this GPU.
 
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/local-llm/config
 DIR=""; QUANT=""; CTX=""; NCMOE=""; CACHE=""; PORT=8080; EFFORT=high; HOST=127.0.0.1
@@ -15,7 +15,7 @@ if [ -f "$CONF" ]; then   # plain KEY=value lines; read, never executed
   done < "$CONF"
 fi
 STOP=0; NOSTOP=0; STATUS=0; OC_ARGS=(); AUTO_NCMOE=0; SET_NCMOE=0
-SIZES=$(dirname "$CONF")/quant-sizes   # written by install-llm.sh
+SIZES=$(dirname "$CONF")/qwen4-quant-sizes   # written by install-qwen4.sh
 installed() { local d; for d in "$DIR"/models/*/; do [ -d "$d" ] && basename "$d"; done | tr '\n' ' '; }
 
 usage() {
@@ -52,9 +52,12 @@ that was already running, or that another opencode-cli is still using, is left
 running. --quant, --ctx, --ncmoe, --cache-ram, --effort and --host only apply
 when this starts the server.
 
+The GPU only has room for one model. A Nano server that vibe-cli left running is
+stopped first; if a vibe-cli session is still open, opencode-cli refuses to start.
+
 Other arguments go to opencode; put opencode options after --, for example:
   opencode-cli -- run "fix the failing test"
-Defaults come from $CONF, which install-llm.sh writes.
+Defaults come from $CONF, which install-qwen4.sh writes.
 Home: https://github.com/ppbrown/local-llm
 EOF
 }
@@ -83,7 +86,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $((STOP + NOSTOP + STATUS)) -le 1 ] || die "Use only one of --stop, --no-stop and --status"
-[ -n "$DIR" ] && [ -n "$QUANT" ] || die "No settings in $CONF. Run install-llm.sh first."
+[ -n "$DIR" ] && [ -n "$QUANT" ] || die "No settings in $CONF. Run install-qwen4.sh first."
 [[ "$DIR$QUANT" =~ ^[A-Za-z0-9/._-]+$ ]] || die "Bad DIR or QUANT in $CONF"
 case "$EFFORT" in low|high|xhigh) ;; *) die "--effort must be low, high or xhigh" ;; esac
 for v in "$PORT" "$CTX" "$NCMOE" "$CACHE"; do
@@ -119,12 +122,35 @@ other_clients() {
   done
 }
 
-# calc_ncmoe VRAM_MIB CTX QUANT -> expert layers that must stay on the CPU, from quant-sizes
-# (same formula as install-llm.sh). The file is read as data, never executed.
+# free_gpu CONFIG CLI: the GPU has room for one model, so stop the server that the other CLI left
+# running (--no-stop, or a crash). Fails if a session of that CLI is still open.
+free_gpu() {
+  local k v dir="" f p
+  [ -f "$1" ] || return 0
+  while IFS='=' read -r k v; do [ "$k" = DIR ] && dir=$v; done < "$1"
+  local state=$dir/logs/$2
+  [ -n "$dir" ] && [ -d "$state" ] || return 0
+  for f in "$state"/client.*; do
+    [ -e "$f" ] || continue; p=${f##*.}
+    if tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline" | grep -q -- "$2"; then
+      echo "ERROR: $2 is still open (pid $p) and is using the GPU. Quit it first." >&2; return 1
+    fi
+  done
+  p=$(cat "$state/server.pid" 2>/dev/null)
+  [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = llama-server ] || return 0
+  echo "Stopping the model server that $2 left running, to free the GPU..." >&2
+  kill "$p" 2>/dev/null
+  for _ in $(seq 30); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+  kill -9 "$p" 2>/dev/null
+  rm -f "$state/server.pid" "$state/no-stop"
+}
+
+# calc_ncmoe VRAM_MIB CTX QUANT -> expert layers that must stay on the CPU, from qwen4-quant-sizes
+# (same formula as install-qwen4.sh). The file is read as data, never executed.
 calc_ncmoe() {
   local k a b w="" l="" fixed="" perk="" reserve="" layers="" over n
   [[ "$1" =~ ^[0-9]+$ ]] || { echo "ERROR: Could not read VRAM size" >&2; return 1; }
-  [ -f "$SIZES" ] || { echo "ERROR: Missing $SIZES; re-run install-llm.sh, or pass --ncmoe" >&2; return 1; }
+  [ -f "$SIZES" ] || { echo "ERROR: Missing $SIZES; re-run install-qwen4.sh, or pass --ncmoe" >&2; return 1; }
   while read -r k a b _; do
     [[ "$a" =~ ^[0-9]+$ ]] || continue
     case "$k" in
@@ -182,7 +208,7 @@ if [ "$STOP" = 1 ]; then
 fi
 
 OC=$(command -v opencode || echo "$HOME/.opencode/bin/opencode")
-[ -x "$OC" ] || die "opencode not found. Run install-llm.sh."
+[ -x "$OC" ] || die "opencode not found. Run install-qwen4.sh."
 
 cleanup() {
   trap '' INT TERM HUP
@@ -206,6 +232,7 @@ elif answers; then
   healthy || echo "Waiting for the server on port $PORT to finish loading..." >&2
   echo "Using the server already running on port $PORT; it will be left running." >&2
 else
+  free_gpu "$(dirname "$CONF")/nano.config" vibe-cli || exit 1
   [ -x "$BIN" ] || die "Missing $BIN (llama.cpp not built)"
   [ -f "$MODEL" ] || die "Missing model file: $MODEL"
   [ -f "${MODEL/00001-of/00002-of}" ] || die "Missing model part 2 of 2"

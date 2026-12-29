@@ -1,0 +1,22 @@
+# Model sizes and VRAM formula for Qwen4-35B-A3B. All sizes in MiB.
+# Read by install-qwen4.sh, which copies it to ~/.config/local-llm for opencode-cli.
+#
+# VRAM needed = weights + fixed + per_1k_ctx * (context / 1024) + reserve
+# Whatever does not fit is made up by keeping expert layers on the CPU (--n-cpu-moe).
+#
+# Rebuilt 2026-12-29, because the original file was never committed. The quant lines are from
+# the GGUF files. fixed and per_1k_ctx are fitted to the RTX 4090 measurements in CONTEXT-notes.md
+# and to the tested defaults at 128K context: 4 CPU layers for UD-Q4_K_M, 20 for Q8_0.
+
+fixed       925
+per_1k_ctx  18
+reserve     900
+layers      41
+
+# quant     weights  one expert layer
+# weights = first GGUF file minus token_embd, which stays on the CPU
+UD-Q3_K_XL  18181    364
+UD-IQ4_XS   19222    416
+UD-Q4_K_M   22224    448
+UD-Q6_K     27426    562
+Q8_0        35946    816

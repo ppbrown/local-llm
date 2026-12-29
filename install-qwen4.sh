@@ -3,7 +3,7 @@
 # settings opencode-cli reads, tuned for maximum capability with one user running one task. Single NVIDIA GPU, 16GB VRAM or more.
 
 # min VRAM MiB | nominal MiB | label | quant | context
-# Model sizes and the VRAM formula are in quant-sizes, next to this script. The 11-22GB
+# Model sizes and the VRAM formula are in qwen4-quant-sizes, next to this script. The 11-22GB
 # per-layer embedding table is read from disk on demand, so it costs disk space but no VRAM.
 TIERS=(
   "15000|16303|16GB|UD-Q3_K_XL|65536"
@@ -18,7 +18,7 @@ TIERS=(
 REPO=unsloth/Qwen4-35B-A3B-GGUF
 DIR=$HOME/Qwen4; CTX=""; REF=b13358; DRY=0
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/local-llm/config
-SIZES=$(dirname "$(readlink -f "$0")")/quant-sizes
+SIZES=$(dirname "$(readlink -f "$0")")/qwen4-quant-sizes
 
 # load_sizes FILE -> sets FIXED PER_K RESERVE LAYERS, and SIZE[quant]="weights_MiB layer_MiB"
 declare -A SIZE
@@ -56,10 +56,10 @@ table() {
 
 usage() {
 cat <<EOF
-install-llm.sh - install llama.cpp, the Qwen4-35B-A3B quant that suits this GPU and opencode,
+install-qwen4.sh - install llama.cpp, the Qwen4-35B-A3B quant that suits this GPU and opencode,
 then write matching settings for opencode-cli (max capability for one user, one task)
 
-Usage: install-llm.sh [options]     (no arguments are required)
+Usage: install-qwen4.sh [options]     (no arguments are required)
 
 Options (defaults shown):
   --dir DIR         install location                    (default: $DIR)
@@ -77,7 +77,7 @@ python3 for opencode-cli. Installs opencode if missing.
 Copies opencode-cli to ~/.local/bin, replacing any older copy.
 If you have ~/.claude/CLAUDE.md but no global opencode AGENTS.md, warns that opencode will use
 the former, and asks whether to create an empty AGENTS.md to stop that (default: no).
-Settings go to $CONF (the old one is kept as .bak), with a copy of quant-sizes beside it.
+Settings go to $CONF (the old one is kept as .bak), with a copy of qwen4-quant-sizes beside it.
 Steps already done are skipped and interrupted downloads resume, so it is safe to re-run.
 EOF
 }
@@ -134,7 +134,7 @@ F1=Qwen4-35B-A3B-$QUANT-00001-of-00002.gguf
 F2=Qwen4-35B-A3B-$QUANT-00002-of-00002.gguf
 CLI=$(dirname "$(readlink -f "$0")")/opencode-cli
 CLI_DEST=$HOME/.local/bin/opencode-cli
-[ -f "$CLI" ] || die "Missing $CLI; it should be next to install-llm.sh"
+[ -f "$CLI" ] || die "Missing $CLI; it should be next to install-qwen4.sh"
 
 cat <<EOF
 GPU:      $GPU, $VRAM MiB VRAM, compute $CAP, driver $DRIVER
@@ -255,8 +255,8 @@ command -v opencode >/dev/null || [ -x "$OC_BIN/opencode" ] || die "opencode is 
 CONF_DIR=$(dirname "$CONF")
 mkdir -p "$CONF_DIR" || die "Cannot create $CONF_DIR"
 cat > "$CONF.new" <<EOF || die "Could not write $CONF"
-# Written by install-llm.sh for: $GPU, $VRAM MiB. Read by opencode-cli.
-# You may edit these; re-running install-llm.sh rewrites them (keeping a .bak).
+# Written by install-qwen4.sh for: $GPU, $VRAM MiB. Read by opencode-cli.
+# You may edit these; re-running install-qwen4.sh rewrites them (keeping a .bak).
 DIR=$DIR
 QUANT=$QUANT
 CTX=$CTX
@@ -272,8 +272,8 @@ else
   mv "$CONF.new" "$CONF" && echo "Wrote $CONF"
 fi
 
-if cmp -s "$SIZES" "$CONF_DIR/quant-sizes"; then echo "$CONF_DIR/quant-sizes is already up to date"
-else cp "$SIZES" "$CONF_DIR/quant-sizes" && echo "Copied quant-sizes to $CONF_DIR" || die "Could not write $CONF_DIR/quant-sizes"; fi
+if cmp -s "$SIZES" "$CONF_DIR/qwen4-quant-sizes"; then echo "$CONF_DIR/qwen4-quant-sizes is already up to date"
+else cp "$SIZES" "$CONF_DIR/qwen4-quant-sizes" && echo "Copied qwen4-quant-sizes to $CONF_DIR" || die "Could not write $CONF_DIR/qwen4-quant-sizes"; fi
 
 # ---- 5) put opencode-cli on PATH ----
 if cmp -s "$CLI" "$CLI_DEST" && [ -x "$CLI_DEST" ]; then echo "$CLI_DEST is already up to date"
